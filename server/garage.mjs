@@ -152,7 +152,20 @@ export function makeGarage({ dir, repo = "", gh = "gh", log = () => {}, now = ()
     return saving;
   }
   // Pull at chat start so memory written from another machine or AI is there.
-  async function pull() { if (ready()) await run("git", ["-C", dir, "pull", "-q", "--rebase", "--autostash", "origin", "HEAD"]).catch((e) => log(`garage: pull skipped (${e.message})`)); }
+  async function pull() {
+    if (!ready()) return { ok: false, available: false, configured: !!repo, reason: "Garage recovery unavailable: shared memory repository is not ready." };
+    saving = saving.then(async () => {
+      try {
+        await run("git", ["-C", dir, "pull", "-q", "--rebase", "--autostash", "origin", "HEAD"]);
+        const head = (await run("git", ["-C", dir, "rev-parse", "HEAD"])).trim();
+        return { ok: true, available: true, configured: true, head };
+      } catch (e) {
+        log("garage: recovery failed; do not rely on stale memory");
+        return { ok: false, available: true, configured: true, reason: "Garage memory recovery failed; retry synchronization before starting a new turn." };
+      }
+    });
+    return saving;
+  }
   function files(p) {
     const d = productDir(p.id), out = [];
     const walk = (sub) => { let ents = []; try { ents = readdirSync(join(d, sub), { withFileTypes: true }); } catch { return; } for (const e of ents) { const rel = sub ? `${sub}/${e.name}` : e.name; if (e.name.startsWith(".")) continue; if (e.isDirectory()) walk(rel); else { const st = statSync(join(d, rel)); out.push({ path: rel, size: st.size, modified: st.mtime.toISOString() }); } } };
@@ -163,11 +176,11 @@ export function makeGarage({ dir, repo = "", gh = "gh", log = () => {}, now = ()
     if (!rel || rel.includes("..") || !abs.startsWith(d + "/")) throw new Error("bad path");
     return readFileSync(abs);
   }
-  // The agent→model plan from the Studio's Team table, published for the AI Org router to read (no shared files edited).
+  // The agent→model plan from the Studio's Team table, exported as advisory memory only (no shared files edited).
   function publishTeam(p, plan) {
     if (!ready()) return; ensureProduct(p);
     const rows = (plan.rows || []).map((r) => ({ agent: r.slug, name: r.name, model: r.pick?.id || null, backup: r.fallback?.id || null, why: r.why }));
-    const f = join(productDir(p.id), "team-models.json"), body = JSON.stringify({ product: p.id, updated: now().toISOString().slice(0, 10), note: "Written by AI Org Studio (Team table). The AI Org router may read this to pick each agent's model.", agents: rows }, null, 2) + "\n";
+    const f = join(productDir(p.id), "team-models.json"), body = JSON.stringify({ product: p.id, updated: now().toISOString().slice(0, 10), note: "Advisory AI Org Studio Team table only. Not an authoritative background-worker policy.", agents: rows }, null, 2) + "\n";
     let old = ""; try { old = readFileSync(f, "utf8"); } catch { /* new */ }
     if (old.replace(/"updated": "[^"]+"/, "") !== body.replace(/"updated": "[^"]+"/, "")) writeFileSync(f, body);
   }
