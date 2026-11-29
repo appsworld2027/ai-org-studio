@@ -9,7 +9,7 @@ on:
       - "**"
   delete:
   schedule:
-    - cron: "23 * * * *"
+    - cron: "23 */6 * * *"
 
 permissions:
   contents: read
