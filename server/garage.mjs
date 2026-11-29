@@ -86,7 +86,7 @@ export function makeGarage({ dir, repo = "", gh = "gh", log = () => {}, now = ()
             response.workflows.some(w => typeof w?.name !== "string" || typeof w.path !== "string" || typeof w.state !== "string")) return null;
         if (response.workflows.some(w => /mirror/i.test(w.name+" "+w.path) && !["disabled_manually","disabled_inactivity","disabled_fork","deleted"].includes(w.state))) return null;
       }
-      return urls[1][0];
+      return urls[forWrite ? 1 : 0][0];
     } catch { /* An unavailable check also blocks publication. */ }
     return null;
   }
