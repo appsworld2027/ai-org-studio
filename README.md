@@ -11,7 +11,7 @@ A chat-first product studio for founders and AI PMs. You describe what you want;
   - **Agents**: which AI agent is working on which feature, at which stage, live from GitHub.
 - **Any product.** Add any GitHub repository with *Add product* and switch between them at the top.
 - **Legacy interactive engines:** Claude Code/Codex adapters remain in the source for compatibility, but they are not approved for AppsWorld AI Org programme work. Do not use Codex or ChatGPT Work. The canonical unattended AI Org worker is governed by the free-only AI Org policy. Engineers can still open "Terminal view" where authorized.
-- **Pick the brain.** Choose model and thinking level under the text box (Other models), or above the Claude Code / Codex screen. Decisions come as clickable cards with one Recommended option.
+- **Pick the brain.** In authorized local-chat workflows, choose an eligible free model under the text box (Other models). Local selections never change the canonical AI Org agent route. Decisions come as clickable cards with one Recommended option.
 - **Team.** Agents → Team shows local model recommendations and advisory availability. The GitHub Actions workers follow the authoritative AI Org autonomy policy, not Studio overrides. Local selections do not change a worker's assigned model, provider credentials or qualification status.
 
 It runs on your own free cloud machine, and only you can open it: the link carries a private key, and the machine's own sign-in protects it too.
@@ -81,7 +81,7 @@ Product copies live in `~/studio-products/`.
 | `server/uploads.mjs` | Attachments for the chat |
 | `server/engines/` | Legacy Claude Code/Codex interactive adapters; not approved for AppsWorld AI Org programme execution |
 | `server/engine-chats.mjs` | One running program per conversation, saved transcripts |
-| `public/echat.js` | The Claude Code / Codex chat view |
+| `public/echat.js` | Legacy interactive-engine chat view; not approved for AppsWorld AI Org programme use |
 | `server/status.mjs` | Agents board logic |
 | `public/` | The page |
 | `bin/engine.sh` | Legacy interactive-engine launcher; not approved for AppsWorld AI Org programme execution |
