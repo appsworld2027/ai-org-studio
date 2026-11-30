@@ -401,14 +401,15 @@
     try {
       const d = body ? await api(`/api/products/${product.id}/team`, { method: "PUT", body: JSON.stringify(body) }) : await api(`/api/products/${product.id}/team`);
       $("#teamNote").textContent = d.note; $("#teamErr").textContent = d.error || "";
-      $("#teamAvail").replaceChildren(el("span", { class: "small muted", text: "AI you have:" }), ...d.models.map((m) => {
-        const cb = el("input", { type: "checkbox", "data-id": m.id }); cb.checked = m.available;
-        cb.onchange = () => loadTeam({ availability: Object.fromEntries([...document.querySelectorAll("#teamAvail input")].map((x) => [x.dataset.id, x.checked])), overrides: currentOverrides() });
-        return el("label", {}, cb, `${m.name}${m.cost === 0 ? "" : m.cost === 2 ? " · pay per use" : ""}`);
-      }));
-      t.replaceChildren(el("div", { class: "trk head", role: "row" }, el("div", { role: "columnheader", text: "Agent" }), el("div", { role: "columnheader", text: "Uses" }), el("div", { role: "columnheader", text: "Why" })));
+      const routeVerified = d.workerPolicy?.dispatchEligible === true;
+      const localKeyConfigured = d.models.some((m) => m.keyConfigured);
+      $("#teamAvail").replaceChildren(
+        el("span", { class: "small muted", text: routeVerified ? "Canonical worker route: verified" : "Canonical worker route: NOT VERIFIED — agent dispatch is paused." }),
+        el("span", { class: "small muted", text: localKeyConfigured ? "Local Groq key configured only; this does not prove provider billing, model identity or worker eligibility." : "No local Groq key configured; provider eligibility remains unverified." })
+      );
+      t.replaceChildren(el("div", { class: "trk head", role: "row" }, el("div", { role: "columnheader", text: "Agent" }), el("div", { role: "columnheader", text: "Advisory model fit" }), el("div", { role: "columnheader", text: "Why" })));
       for (const r of d.rows) {
-        const sel = el("select", { "data-slug": r.slug, "aria-label": `Model for ${r.name}` }, el("option", { value: "", text: r.pick ? `Auto: ${r.pick.name}` : "Auto (no AI available)" }), ...d.models.filter((m) => m.available && (!r.allowedModelIds || r.allowedModelIds.includes(m.id))).map((m) => el("option", { value: m.id, text: m.name })));
+        const sel = el("select", { "data-slug": r.slug, "aria-label": `Advisory model for ${r.name}`, disabled: !routeVerified }, el("option", { value: "", text: r.pick ? `Auto: ${r.pick.name}` : "Auto (no AI available)" }), ...d.models.filter((m) => m.available && (!r.allowedModelIds || r.allowedModelIds.includes(m.id))).map((m) => el("option", { value: m.id, text: m.name })));
         sel.value = r.overridden ? r.pick?.id || "" : "";
         sel.onchange = () => loadTeam({ overrides: currentOverrides() });
         t.append(el("div", { class: "trk", role: "row" }, el("div", { role: "rowheader" }, el("b", { text: r.name }), el("br"), el("small", { text: r.role })), el("div", { role: "cell" }, sel),
