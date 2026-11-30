@@ -4,13 +4,37 @@ import assert from "node:assert/strict";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { plan, needsFromText, parseAgent, ENGINE_MODELS } from "../server/team.mjs";
+import { plan, needsFromText, parseAgent, ENGINE_MODELS, canonicalWorkerModelAvailability } from "../server/team.mjs";
 import { normalizeQuestion, effortFields, runTurn, toolSchemas } from "../server/agent.mjs";
 
 const A = (slug, name, role = "", description = "") => ({ slug, name, role, description });
 const TEAM = [A("maya-ai-pm", "Maya", "AI Product Manager"), A("dev-coder", "Dev", "Coding Specialist"), A("quinn-qa", "Quinn", "QA Specialist"), A("rex-reviewer", "Rex", "Reviewer"), A("kiran-pjm-a", "Kiran", "Project Manager")];
 const all = (ids) => Object.fromEntries(ids.map((i) => [i, true]));
 const pick = (rows, slug) => rows.find((r) => r.slug === slug).pick?.id;
+
+test("a configured local Groq key never qualifies the canonical worker route", () => {
+  const result = canonicalWorkerModelAvailability({ status: "configured-unverified", dispatchEligible: false }, true);
+  assert.equal(result.keyConfigured, true);
+  assert.equal(result.dispatchEligible, false);
+  assert.equal(result.status, "unverified");
+  assert.ok(Object.values(result.available).every((available) => available === false));
+});
+
+test("only explicit canonical worker eligibility exposes the approved model pool", () => {
+  const result = canonicalWorkerModelAvailability({ status: "verified", dispatchEligible: true }, false);
+  assert.equal(result.keyConfigured, false);
+  assert.equal(result.dispatchEligible, true);
+  assert.equal(result.status, "verified");
+  assert.ok(Object.values(result.available).every((available) => available === true));
+});
+
+test("missing worker policy fails closed even when a local key is configured", () => {
+  const result = canonicalWorkerModelAvailability(null, true);
+  assert.equal(result.keyConfigured, true);
+  assert.equal(result.dispatchEligible, false);
+  assert.ok(Object.values(result.available).every((available) => available === false));
+});
+
 
 const BUILDER = "free:gpt-oss-120b";
 const REVIEWER = "free:qwen-3.8-27b";

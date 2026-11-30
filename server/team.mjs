@@ -20,7 +20,7 @@ export const ROLE_NEEDS = {
 export const CHECKS = { "dev-coder": ["quinn-qa", "rex-reviewer"], "tara-database": ["quinn-qa", "rex-reviewer"], "ravi-integration": ["quinn-qa", "rex-reviewer"] };
 
 // Background AI Org agents are free-model only. This pool mirrors governance/AUTONOMY_POLICY.json;
-// interactive Claude/Codex sessions are separate founder tools and never appear as agent assignments.
+// legacy interactive engines are not approved programme execution paths and never appear as agent assignments.
 // Scores 0-3 are working capability estimates, not benchmark claims.
 export const ENGINE_MODELS = [
   { id: "free:gpt-oss-120b", name: "GPT-OSS 120B (Groq free tier)", engine: "free", model: "openai/gpt-oss-120b", cost: 0, s: { reasoning: 2, coding: 3, review: 1, writing: 2, product: 2, toolUse: 3, speed: 2 } },
@@ -39,6 +39,17 @@ export function needsFromText(text = "") {
   return Object.keys(n).length ? n : { reasoning: 1, coding: 1, speed: 1 };
 }
 export const score = (needs, m) => Object.entries(needs).reduce((a, [k, w]) => a + w * (m.s[k] || 0), 0) * 10 - m.cost;
+
+// A local provider key is configuration only. It never establishes canonical worker eligibility.
+export function canonicalWorkerModelAvailability(workerPolicy, localKeyConfigured = false) {
+  const dispatchEligible = workerPolicy?.dispatchEligible === true;
+  return {
+    dispatchEligible,
+    keyConfigured: localKeyConfigured === true,
+    status: dispatchEligible ? "verified" : "unverified",
+    available: Object.fromEntries(ENGINE_MODELS.map((model) => [model.id, dispatchEligible])),
+  };
+}
 
 // available: { [modelId]: true } — advisory local availability, not GitHub runtime evidence.
 // Overrides must respect the canonical independent author/reviewer model seats.

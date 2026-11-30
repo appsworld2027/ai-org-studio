@@ -36,7 +36,7 @@ import { makeEngineChats, MODES } from "./engine-chats.mjs";
 import { startCodex } from "./engines/codex.mjs";
 import { UPLOAD_DIR, UPLOAD_MAX, safeUploadName, readRaw, ensureIgnored, pruneUploads } from "./uploads.mjs";
 import { publicUrl, platform } from "./platform.mjs";
-import { ENGINE_MODELS, plan as teamPlanFor, parseAgent } from "./team.mjs";
+import { ENGINE_MODELS, plan as teamPlanFor, parseAgent, canonicalWorkerModelAvailability } from "./team.mjs";
 import { readWorkerPolicy, workerPolicyNote } from "./worker-policy.mjs";
 
 scrubPaidEnv();
@@ -246,17 +246,24 @@ async function teamAgents(p) {
 }
 async function teamPlan(p) {
   const saved = store.readJson("team.json", {})[p.id] || {};
-  // Local Studio availability is based only on the Groq key saved on this machine.
-  // The GitHub Actions secret is separate and cannot be read from the Studio process.
-  const groq = !!store.keys.get("groq")?.key || !!process.env.GROQ_API_KEY;
-  const available = Object.fromEntries(ENGINE_MODELS.map((m) => [m.id, saved.availability?.[m.id] ?? groq]));
+  // A local key is not proof of a GitHub secret, zero-charge billing, model identity or worker eligibility.
+  const localGroqKeyConfigured = !!store.keys.get("groq")?.key || !!process.env.GROQ_API_KEY;
   let agents = [], error = "";
   try { agents = await teamAgents(p); } catch (e) { error = `Could not read the AI Org team: ${e.message}`; }
   const workerPolicy = await readWorkerPolicy({ ghJson, readManifest: () => readFileSync(join(p.dir, ".ai-org/manifest.json"), "utf8") });
-  const rows = teamPlanFor({ agents, available, overrides: saved.overrides || {} });
+  const availability = canonicalWorkerModelAvailability(workerPolicy, localGroqKeyConfigured);
+  const rows = teamPlanFor({ agents, available: availability.available, overrides: saved.overrides || {} });
   if (agents.length) { try { garage.publishTeam(p, { rows }); } catch (e) { log(`team export: ${e.message}`); } }
-  return { models: ENGINE_MODELS.map((m) => ({ id: m.id, name: m.name, cost: m.cost, available: !!available[m.id] })), rows, error, workerPolicy,
-    note: workerPolicyNote(workerPolicy) + " " + `Advisory mapping only: local model availability does not prove GitHub Actions entitlement, billing or adapter qualification. Studio cannot verify the provider receipt from policy configuration alone and therefore keeps Founder Inbox dispatch disabled.` };
+  return {
+    models: ENGINE_MODELS.map((m) => ({
+      id: m.id, name: m.name, cost: m.cost,
+      available: !!availability.available[m.id],
+      keyConfigured: availability.keyConfigured,
+      eligibility: availability.status
+    })),
+    rows, error, workerPolicy,
+    note: workerPolicyNote(workerPolicy) + " Local key presence is displayed separately and never establishes provider-enforced zero-charge billing, model identity, adapter qualification or worker dispatch eligibility; Founder Inbox dispatch remains disabled."
+  };
 }
 // ---------- "Other models" chat (Studio-drawn) ----------
 const providerConf = (id) => {
