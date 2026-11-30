@@ -9,7 +9,8 @@ const policy = {execution:{defaultEngine:'free',allowedEngines:['free'],allowPai
  providerPolicy:{mode:'free-only',paidFallback:false,subscriptionAuthentication:false,
  builderPreference:[builder],independentReviewer:reviewer,nvidiaReviewerEnabled:false,
  nvidiaMode:'supervised-synthetic-evaluation-only',evaluationBuilderPreference:['nvidia/fixture',builder],
- reviewerModelFamilyMustDifferFromBuilder:true}}};
+ reviewerModelFamilyMustDifferFromBuilder:true,eligibilityRequired:true,eligibilityVariable:'AI_ORG_PROVIDER_ELIGIBILITY',
+ billingGuard:'provider-enforced-no-charge',unverifiedAction:'pause',receiptMaxAgeDays:30}}};
 function fixture(doc=policy, commit=sha) {
  const calls=[];
  const ghJson=async path=>{ calls.push(path); return path.includes('/commits/')?{sha:commit}:{encoding:'base64',content:Buffer.from(JSON.stringify(doc)).toString('base64')}; };
@@ -20,10 +21,13 @@ test('configured policy is bound to exact handbook revision, not a model availab
  const p=await readWorkerPolicy({ghJson,readManifest:()=>JSON.stringify({handbook:{repo:'example/org',ref:'review/ref'}})});
  assert.deepEqual(calls,['repos/example/org/commits/review%2Fref','repos/example/org/contents/governance/AUTONOMY_POLICY.json?ref='+sha]);
  assert.equal(p.status,'configured-unverified');
+ assert.equal(p.dispatchEligible,false);
+ assert.equal(p.eligibilityRequired,true);
  assert.equal(p.sha,sha);
  assert.deepEqual(p.builders,[builder]);
  assert.equal(p.reviewer,reviewer);
- assert.match(workerPolicyNote(p),/not verified/i);
+ assert.match(workerPolicyNote(p),/dispatchEligible=false/i);
+ assert.match(workerPolicyNote(p),/no task may be dispatched/i);
  assert.match(workerPolicyNote(p),/example\/org/);
  assert.match(workerPolicyNote(p),new RegExp(sha));
 });

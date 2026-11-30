@@ -81,7 +81,7 @@ execFileSync("git", ["-C", garageDir, "remote", "set-url", "origin", "https://gi
 const fakeModels = startFakeModels({ anthropicPort, openaiPort, projectDir: prod, garageDir: join(garageDir, "parent-plus") });
 // No pre-trust here: the Studio itself must mark the product folder trusted for Claude Code and Codex.
 const realClaude = process.env.STUDIO_REAL_CLAUDE || "", realCodex = process.env.STUDIO_REAL_CODEX || "";
-const env = { ...process.env, PATH: gitShimDir + ":" + process.env.PATH, REAL_GIT: realGit, FAKE_GARAGE_ROOT: garageDir, FAKE_GARAGE_REMOTE: garageRemote, HOME: engineHome, ANTHROPIC_BASE_URL: `http://127.0.0.1:${anthropicPort}`, ANTHROPIC_API_KEY: "sk-ant-test", STUDIO_TEST_MODE: "1", CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1", FAKE_OPENAI_KEY: "test",
+const env = { ...process.env, PATH: gitShimDir + ":" + process.env.PATH, REAL_GIT: realGit, FAKE_GARAGE_ROOT: garageDir, FAKE_GARAGE_REMOTE: garageRemote, HOME: engineHome, ANTHROPIC_BASE_URL: `http://127.0.0.1:${anthropicPort}`, ANTHROPIC_API_KEY: "sk-ant-test", STUDIO_TEST_MODE: "1", STUDIO_TEST_FREE_WORKER_AVAILABLE: "1", CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1", FAKE_OPENAI_KEY: "test",
   STUDIO_CLAUDE_BIN: realClaude || join(ROOT, "e2e/fake/claude"), STUDIO_CODEX_BIN: realCodex || join(ROOT, "e2e/fake/codex"),
   STUDIO_CODEX_CONFIG: ['model_provider="fake"', 'model_providers.fake.name="fake"', `model_providers.fake.base_url="http://127.0.0.1:${openaiPort}/v1"`, 'model_providers.fake.env_key="FAKE_OPENAI_KEY"', 'model_providers.fake.wire_api="responses"', 'model_providers.fake.supports_websockets=false', 'model="gpt-fake"'].join("\n"), STUDIO_HOME: home, STUDIO_GARAGE: garageDir, STUDIO_GARAGE_REPO: "example/studio-private-fixture", FAKE_GARAGE_DIR: join(garageDir, "parent-plus"), STUDIO_PORT: String(port), STUDIO_HOST: "127.0.0.1", STUDIO_TOKEN: TOKEN, STUDIO_GH: join(ROOT, "e2e/fake/gh"),
   STUDIO_CONFIG: join(tmp, "none.json"), FAKE_GH_FAIL: failFlag, STUDIO_BOARD_TTL_MS: "500", STUDIO_POLL_MS: "1000", STUDIO_WORKSPACE: join(tmp, "ws"),
@@ -447,24 +447,23 @@ try {
     await waitTerm(/CODEX ready \(mode=continue, product=Parent Plus\) model=gpt-5.5/);
     await page.click(".eng[data-eng=other]");
   });
-  await check("ST-23", "Team table: each AI Org agent gets a model, reviewers differ from the builder, override works", async () => {
+  await check("ST-23", "Team table: stays fail-closed without verified worker eligibility and separates local key status", async () => {
     await page.click("#tab-agents");
     await page.waitForFunction(() => ["dev-coder", "rex-reviewer"].every(slug => {
       const select = document.querySelector(`#team select[data-slug="${slug}"]`);
-      return select && [...select.options].some(option => option.value.startsWith("free:"));
+      return select && select.disabled === true;
     }), null, { timeout: 10000 });
-    const auto = await page.$$eval("#team select", (s) => Object.fromEntries(s.map((x) => [x.dataset.slug, x.options[0].textContent])));
-    assert(auto["dev-coder"] && auto["rex-reviewer"] && auto["dev-coder"] !== auto["rex-reviewer"], `dev vs rex: ${auto["dev-coder"]} / ${auto["rex-reviewer"]}`);
-    const options = await page.$$eval("#team select[data-slug=dev-coder] option", (o) => o.map((x) => x.textContent).join(" "));
-    assert(/Groq free tier/i.test(options) && !/Claude|Codex|NVIDIA/i.test(options), `agent model choices must be Groq free-only: ${options}`);
-    const rexChoices = await page.$$eval("#team select[data-slug=rex-reviewer] option", o => o.map(x => x.value));
-    assert(rexChoices.includes("free:qwen-3.8-27b") && !rexChoices.includes("free:gpt-oss-120b"), "reviewer cannot choose builder model");
+    const availText = await page.textContent("#teamAvail");
+    assert(/NOT VERIFIED — agent dispatch is paused/i.test(availText), `expected unverified worker banner: ${availText}`);
+    assert(/provider eligibility remains unverified|does not prove provider billing/i.test(availText), `expected separate local key notice: ${availText}`);
+    const noteText = await page.textContent("#teamNote");
+    assert(/dispatchEligible=false/i.test(noteText) && /Local key presence is displayed separately/i.test(noteText), `expected fail-closed note: ${noteText}`);
     const devChoices = await page.$$eval("#team select[data-slug=dev-coder] option", o => o.map(x => x.value));
-    assert(devChoices.includes("free:gpt-oss-120b") && !devChoices.includes("free:qwen-3.8-27b"), "builder cannot choose reviewer model");
-    await page.selectOption("#team select[data-slug=maya-ai-pm]", "free:qwen-3.8-27b");
-    await page.waitForFunction(() => document.querySelector("#team select[data-slug=maya-ai-pm]").value === "free:qwen-3.8-27b", null, { timeout: 8000 });
-    for (let i = 0; i < 40 && !JSON.parse(readFileSync(join(home, "team.json")))["parent-plus"]?.overrides?.["maya-ai-pm"]; i++) await page.waitForTimeout(150);
-    const saved = JSON.parse(readFileSync(join(home, "team.json"))); assert(saved["parent-plus"].overrides["maya-ai-pm"] === "free:qwen-3.8-27b", "override saved");
+    const rexChoices = await page.$$eval("#team select[data-slug=rex-reviewer] option", o => o.map(x => x.value));
+    assert(devChoices.length === 1 && devChoices[0] === "", `dev choices must stay empty when unverified: ${devChoices}`);
+    assert(rexChoices.length === 1 && rexChoices[0] === "", `rex choices must stay empty when unverified: ${rexChoices}`);
+    const teamText = await page.textContent("#team");
+    assert(/Approved builder model unavailable; build must pause\./.test(teamText) && /Independent reviewer model unavailable; review must pause, not use the builder\./.test(teamText), "expected fail-closed why messages");
   });
   await check("ST-10", "Agents tab shows the live board from GitHub", async () => {
     await page.click("#tab-agents");

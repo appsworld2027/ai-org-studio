@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 export const OPENCODE_FREE_MODEL = "opencode/deepseek-v4.1-flash-free";
-const CLI = "/home/ankit_mittal_mds02/.ai-org-tools/opencode/node_modules/.bin/opencode";
+const CLI = process.env.STUDIO_OPENCODE_BIN || "opencode";
 export function parseOpenCodeEvents(output, requestedModel=OPENCODE_FREE_MODEL) {
   let text="", model, tokens, cost, error, unauthorized=false;
   for(const line of output.split(/\r?\n/).filter(Boolean)) {

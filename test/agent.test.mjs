@@ -282,10 +282,10 @@ test("tool-free direct Nemotron generation disables extended thinking and record
   assert.equal(requests[2].chat_template_kwargs,undefined);
 });
 
-test("supervised free OpenRouter and Groq requests use explicit cost and completion limits", async () => {
+test("free OpenRouter and Groq requests use zero-price and completion limits by default", async () => {
   const requests=[];
   const invoke=(id,model)=>runTurn({messages:[{role:"user",content:"Test"}],provider:{id,base:"https://p.example/v1"},
-    model,root:tmp(),systemPrompt:"",emit(){},allowedTools:[],maxRounds:1,maxTokens:6000,freeOnly:true,
+    model,root:tmp(),systemPrompt:"",emit(){},allowedTools:[],maxRounds:1,maxTokens:6000,
     approve:async()=>false,fetchImpl:async(_url,opts)=>{
       requests.push(JSON.parse(opts.body));return {ok:true,status:200,body:sse({model,choices:[{delta:{content:"done"},finish_reason:"stop"}]})};
     }});
@@ -299,6 +299,15 @@ test("supervised free OpenRouter and Groq requests use explicit cost and complet
 });
 
 
+
+test("Studio agent refuses any explicit non-free execution mode", async () => {
+  await assert.rejects(runTurn({
+    messages: [{ role: "user", content: "test" }],
+    provider: { id: "openrouter", base: "https://p.example/v1" },
+    model: "deepseek/deepseek-v4.1-flash-1017:free",
+    root: tmp(), systemPrompt: "", emit() {}, freeOnly: false
+  }), /free-only; paid fallback is disabled/i);
+});
 test("NVIDIA streaming requests token usage and records the reported counts", async () => {
   const events = [];
   await runTurn({ messages: [], provider: { id: "nvidia", base: "https://p.example/v1" }, model: "requested",
