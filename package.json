@@ -2,7 +2,7 @@
   "name": "ai-org-studio",
   "version": "2.2.0",
   "private": true,
-  "description": "AI Org Product Studio: talk to Claude Code, Codex or the free engine on the left; test the real app, the prototype, or watch the agents on the right.",
+  "description": "AI Org Studio: founder control room for canonical AI Org status, decisions and evidence; optional local helper routes are free-only and never replace the governed worker.",
   "type": "module",
   "engines": {
     "node": ">=18"

@@ -143,11 +143,13 @@ export function effortFields(providerId, effort) {
 }
 // apps: [{ name, app, tool, description, schema, session, readOnly }] from mcp-client.openApps — connected apps (MCP).
 // roots: extra folders the agent may read/write besides the product (e.g. the Garage).
-export async function runTurn({ messages, provider, model, effort, root, systemPrompt, emit, approve, auto = false, askUser, signal, fetchImpl = fetch, maxRounds = 30, apps = [], allowedTools = null, maxTokens, observe, finalInstruction, validateFinal, directGeneration = false, freeOnly = false }) {
+export async function runTurn({ messages, provider, model, effort, root, systemPrompt, emit, approve, auto = false, askUser, signal, fetchImpl = fetch, maxRounds = 12, apps = [], allowedTools = null, maxTokens, observe, finalInstruction, validateFinal, directGeneration = false, freeOnly = true }) {
+  if (freeOnly !== true) throw new Error("Studio agent execution is free-only; paid fallback is disabled.");
+  maxRounds = Math.max(1, Math.min(12, Number(maxRounds) || 12));
   const enabledTools = toolSchemas().filter(t => !allowedTools || allowedTools.includes(t.function.name));
   const appSchemas = apps.map((a) => ({ type: "function", function: { name: a.name, description: `[${a.app}] ${a.description}`, parameters: a.schema?.type === "object" ? a.schema : { type: "object", properties: {} } } }));
   let extra = effortFields(provider.id, effort);
-  const routeFields = freeOnly ? freeRequestFields(provider.id, model) : {};
+  const routeFields = freeRequestFields(provider.id, model);
   let requestUsage = ["openai", "openrouter", "nvidia"].includes(provider.id);
   for (let round = 0; round < maxRounds; round++) {
     if (signal?.aborted) return emit({ t: "stopped" });
@@ -168,7 +170,7 @@ export async function runTurn({ messages, provider, model, effort, root, systemP
       const response = await fetchImpl(`${provider.base.replace(/\/$/, "")}/chat/completions`, {
       method: "POST", signal,
       headers: { "Content-Type": "application/json", ...(provider.key ? { Authorization: `Bearer ${provider.key}` } : {}), ...(provider.extraHeaders || {}) },
-      body: JSON.stringify({ model, stream: true, messages: [{ role: "system", content: systemPrompt }, ...roundMessages], ...(roundTools.length ? { tools: roundTools, tool_choice: "auto" } : {}), ...(requestUsage ? { stream_options: { include_usage: true } } : {}), ...extra, ...generationFields, ...routeFields, ...(maxTokens ? {[freeOnly&&provider.id==="groq"?"max_completion_tokens":"max_tokens"]:maxTokens} : {}) }),
+      body: JSON.stringify({ model, stream: true, messages: [{ role: "system", content: systemPrompt }, ...roundMessages], ...(roundTools.length ? { tools: roundTools, tool_choice: "auto" } : {}), ...(requestUsage ? { stream_options: { include_usage: true } } : {}), ...extra, ...generationFields, ...routeFields, ...(maxTokens ? {[provider.id==="groq"?"max_completion_tokens":"max_tokens"]:maxTokens} : {}) }),
     });
       observe?.({ type: "model.headers", round: round + 1, phase, httpStatus: response.status,
         durationMs: Date.now() - started });
