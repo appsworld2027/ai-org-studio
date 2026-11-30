@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const read = (path) => readFileSync(join(ROOT, path), "utf8");
-const AI_ORG_PIN = "7a26e5ec01b5491f0b0a5b8f1bf96ce9084d301d";
+const AI_ORG_PIN = "c80a9a79f03657883275677f80c07f3806532a14";
 
 test("Studio agent dispatch uses the receipt-gated AI Org worker at one immutable matching revision", () => {
   const workflow = read(".github/workflows/ai-agents.yml");
