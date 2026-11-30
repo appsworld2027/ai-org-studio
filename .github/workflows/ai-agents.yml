@@ -29,7 +29,7 @@ jobs:
       - name: Enforce execution policy
         id: policy
         env:
-          FREE_AVAILABLE: ${{ secrets.GROQ_API_KEY != '' }}
+          FREE_AVAILABLE: ${{ secrets.GROQ_API_KEY != '' && vars.AI_ORG_PROVIDER_ELIGIBILITY != '' }}
         run: |
           node --input-type=module <<'JS'
           import fs from "node:fs";
@@ -86,11 +86,11 @@ jobs:
       contents: read
       issues: write
 
-    uses: appsworld2027/parent-plus-ai-org/.github/workflows/agent-worker.yml@139db9390b3c4188708090f44cdf62dda7a86698
+    uses: appsworld2027/parent-plus-ai-org/.github/workflows/agent-worker.yml@c80a9a79f03657883275677f80c07f3806532a14
 
     with:
       number: ${{ inputs.number }}
-      handbook_ref: 139db9390b3c4188708090f44cdf62dda7a86698
+      handbook_ref: c80a9a79f03657883275677f80c07f3806532a14
 
     secrets:
       GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}

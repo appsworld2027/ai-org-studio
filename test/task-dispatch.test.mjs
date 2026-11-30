@@ -35,6 +35,7 @@ const input = () => ({
   description: "Review the registration journey and identify edge cases.",
   requestId: "request_12345678",
   availableEngines: { free: true },
+  providerEligibilityVerified: true,
   github: {
     getRepository: async () => ({ fullName: PARENT_REPO, private: false }),
     ensureTask: async payload => ({
@@ -156,6 +157,26 @@ test("does not dispatch when either Studio or product free-only policy is disabl
     allowPaidFallback: true
   };
   assert.equal((await dispatchTask(disabledProduct)).status, "paused");
+});
+
+test("does not dispatch when provider eligibility is unverified even if an engine is configured", async () => {
+  const args = input();
+  args.providerEligibilityVerified = false;
+  let created = false;
+  args.github.ensureTask = async () => { created = true; throw new Error("must not create a task"); };
+  const result = await dispatchTask(args);
+  assert.equal(result.status, "paused");
+  assert.match(result.reason, /zero-charge eligibility is unverified/i);
+  assert.equal(created, false);
+});
+
+test("does not dispatch by default when provider eligibility and engine availability are unknown", async () => {
+  const args = input();
+  delete args.providerEligibilityVerified;
+  delete args.availableEngines;
+  const result = await dispatchTask(args);
+  assert.equal(result.status, "paused");
+  assert.match(result.reason, /zero-charge eligibility is unverified/i);
 });
 
 test("does not dispatch when the free engine is unavailable", async () => {

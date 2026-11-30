@@ -31,11 +31,16 @@ export async function dispatchTask({
   title,
   description,
   requestId,
-  availableEngines = { free: true },
+  availableEngines = { free: false },
+  providerEligibilityVerified = false,
   github
 } = {}) {
   if (!validRepository(repository) || !allowlistedRepository(allowedRepositories, repository)) {
     throw new Error("Repository is not allowlisted for product dispatch");
+  }
+
+  if (providerEligibilityVerified !== true) {
+    return { status: "paused", reason: "Provider-enforced zero-charge eligibility is unverified; no task was submitted." };
   }
 
   const studioPolicy = authorizeExecution({

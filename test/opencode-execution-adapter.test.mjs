@@ -28,3 +28,11 @@ test("timeout and unavailable CLI are bounded",()=>{
   assert.throws(()=>runOpenCodeText({prompt:"hello",spawn:()=>({error:Object.assign(Error("timeout"),{code:"ETIMEDOUT"})})}),/timeout/);
   assert.throws(()=>runOpenCodeText({prompt:"hello",spawn:()=>({status:1,stderr:"model unavailable"})}),/unavailable/);
 });
+
+test("default OpenCode CLI is resolved portably from PATH or an explicit environment override",()=>{
+  const receipt=JSON.stringify({inputArtifactHash:hash,verdict:"APPROVE",summary:"Reviewed the isolated diff and verified the required evidence"});
+  let invoked;
+  const result=runOpenCodeText({prompt:"Review the isolated change",spawn:(cli,args)=>{invoked={cli,args};return {status:0,stdout:events(receipt),stderr:""};}});
+  assert.equal(invoked.cli,process.env.STUDIO_OPENCODE_BIN||"opencode");
+  assert.equal(result.model,OPENCODE_FREE_MODEL);
+});

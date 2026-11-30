@@ -25,6 +25,8 @@ export async function readWorkerPolicy({ghJson,readManifest}) {
   const builders = p?.builderPreference, evaluation = p?.evaluationBuilderPreference, reviewer = p?.independentReviewer;
   if (e?.allowPaidFallback !== false || e?.allowedEngines?.length !== 1 || e.allowedEngines[0] !== 'free' ||
       p?.mode !== 'free-only' || p.paidFallback !== false || p.subscriptionAuthentication !== false ||
+      p.eligibilityRequired !== true || p.eligibilityVariable !== 'AI_ORG_PROVIDER_ELIGIBILITY' ||
+      p.billingGuard !== 'provider-enforced-no-charge' || p.unverifiedAction !== 'pause' || p.receiptMaxAgeDays !== 30 ||
       p.nvidiaReviewerEnabled !== false || p.nvidiaMode !== 'supervised-synthetic-evaluation-only' ||
       p.reviewerModelFamilyMustDifferFromBuilder !== true ||
       !unique(builders) || !builders.every(m=>model(m,'groq')) ||
@@ -35,10 +37,10 @@ export async function readWorkerPolicy({ghJson,readManifest}) {
       !model(e.freeModels?.nvidiaEvaluationBuilder,'nvidia') || !evaluation.includes(e.freeModels.nvidiaEvaluationBuilder)) {
    throw Error('Unsupported worker policy');
   }
-  return {status:'configured-unverified',repo,ref,sha,engine:'free',builders:[...builders],reviewer,evaluation:[...evaluation],nvidiaMode:p.nvidiaMode};
+  return {status:'configured-unverified',dispatchEligible:false,eligibilityRequired:true,eligibilityVariable:p.eligibilityVariable,billingGuard:p.billingGuard,reason:'Provider billing eligibility, model identity, adapter qualification and runtime quota cannot be verified from the policy document alone; Studio dispatch remains disabled.',repo,ref,sha,engine:'free',builders:[...builders],reviewer,evaluation:[...evaluation],nvidiaMode:p.nvidiaMode};
  } catch { return {status:'unavailable'}; }
 }
 export function workerPolicyNote(p) {
  if (p.status !== 'configured-unverified') return 'Authoritative worker policy unavailable; background routes are unknown. Local Team recommendations do not substitute for it.';
- return 'Configured background worker (not verified at runtime): engine '+p.engine+'; builder preference '+p.builders.join(', ')+'; independent reviewer '+p.reviewer+'; supervised evaluation only '+p.evaluation.join(', ')+'. Source '+p.repo+' @ '+p.sha+' ('+p.ref+'). Credentials, quota, qualification and execution are not verified.';
+ return 'Policy configuration is present, but dispatchEligible=false. Studio cannot verify the provider-enforced zero-charge receipt, model identity, adapter qualification or live quota; no task may be dispatched. Source '+p.repo+' @ '+p.sha+' ('+p.ref+').';
 }

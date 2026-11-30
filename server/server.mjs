@@ -1,9 +1,8 @@
 #!/usr/bin/env node
-// AI Org Studio — server. Product-agnostic: any GitHub repo can be added as a product.
+// AI Org Studio — optional founder visibility/control client for the canonical AI Org runtime.
 // Runs in the user's own cloud machine (Google Cloud Shell, GitHub Codespaces, or any Linux box).
-// Left panel: Claude Code or Codex (their official programs, the user's own login) in a browser terminal,
-//   or "Other models" — a chat the Studio draws itself, on any OpenAI-compatible model (free or paid) with the user's key.
-// Right panel: the product's real app (Vercel) or HTML prototype, and live agent status read from GitHub.
+// Legacy local terminal tabs are separate tools and are not used for this programme. "Other models" is a free-only local helper, not the canonical delivery agent.
+// Right panel: product preview and evidence-backed status; task dispatch requires a verified zero-charge worker receipt.
 import http from "node:http";
 import { readFileSync, writeFileSync, existsSync, mkdirSync, readdirSync, rmSync } from "node:fs";
 import { execFile, spawn } from "node:child_process";
@@ -199,7 +198,7 @@ function prototype(p, name) {
   }));
 }
 
-// ---------- terminal engines (Claude Code, Codex): official programs, user's own login ----------
+// ---------- legacy local terminal engines: separate from canonical AI Org execution ----------
 const TERMINAL = {
   claude: { name: "Claude Code", cmd: process.env.STUDIO_CMD_CLAUDE || `bash ${join(ROOT, "bin/engine.sh")} claude` },
   codex: { name: "Codex", cmd: process.env.STUDIO_CMD_CODEX || `bash ${join(ROOT, "bin/engine.sh")} codex` },
@@ -257,7 +256,7 @@ async function teamPlan(p) {
   const rows = teamPlanFor({ agents, available, overrides: saved.overrides || {} });
   if (agents.length) { try { garage.publishTeam(p, { rows }); } catch (e) { log(`team export: ${e.message}`); } }
   return { models: ENGINE_MODELS.map((m) => ({ id: m.id, name: m.name, cost: m.cost, available: !!available[m.id] })), rows, error, workerPolicy,
-    note: workerPolicyNote(workerPolicy) + " " + `Advisory mapping only: the background worker's authoritative engine and builder/reviewer models come from the AI Org governance policy. The Studio cannot read GitHub secret availability or enforce per-agent overrides yet. Local availability reflects the Groq key saved on this machine.` };
+    note: workerPolicyNote(workerPolicy) + " " + `Advisory mapping only: local model availability does not prove GitHub Actions entitlement, billing or adapter qualification. Studio cannot verify the provider receipt from policy configuration alone and therefore keeps Founder Inbox dispatch disabled.` };
 }
 // ---------- "Other models" chat (Studio-drawn) ----------
 const providerConf = (id) => {
@@ -293,7 +292,7 @@ async function chatTurn(p, chatId, text, auto, effort, wsEmit) {
   if (PROVIDERS[c.provider].needsKey && !pc.key) throw new Error("Add your key for this provider under Keys.");
   const key = `${p.id}:${chatId}`; if (live.get(key)?.abort) throw new Error("Still working on the last message.");
   const L = live.get(key) || { pending: new Map(), clients: new Set() }; live.set(key, L);
-  const ac = new AbortController(); L.abort = ac;
+  const ac = new AbortController(); L.abort = ac; const chatTimer = setTimeout(() => ac.abort(), 90_000);
   const emit = (e) => { if (e.t === "usage") { for (const u of e.models || []) { try { ledger.record({ product: p.id, engine: `free:${c.provider}`, model: u.model, requestedModel: u.requestedModel, modelSource: u.model ? "provider" : "unknown", input: u.input, output: u.output, cache: u.cache, reasoning: u.reasoning, role: "Studio chat" }); } catch { /* ledger is best effort */ } } return; } for (const ws of L.clients) if (ws.readyState === 1) ws.send(JSON.stringify(e)); wsEmit?.(e); };
   const messageStart = c.messages.length;
   let started = false;
@@ -308,11 +307,12 @@ async function chatTurn(p, chatId, text, auto, effort, wsEmit) {
     // Connected apps (MCP) for this turn; started fresh so new connections apply at once, stopped afterwards.
     L.apps = await openApps(connectors.servers(), { env: ENGINE_ENV, log }).catch(() => ({ tools: [], problems: [], close() {} }));
     if (L.apps.problems.length) emit({ t: "note", message: `Some connected apps did not start: ${L.apps.problems.join("; ").slice(0, 300)}` });
-    await runTurn({ messages: c.messages, provider: pc, model: c.model, effort: c.effort, root: garage.ready() ? { product: p.dir, garage: garage.ensureProduct(p) } : p.dir, systemPrompt: systemPromptFor(p), signal: ac.signal, emit, apps: L.apps.tools,
+    await runTurn({ messages: c.messages, provider: pc, model: c.model, effort: c.effort, root: garage.ready() ? { product: p.dir, garage: garage.ensureProduct(p) } : p.dir, systemPrompt: systemPromptFor(p), signal: ac.signal, emit, apps: L.apps.tools, freeOnly: true, maxRounds: 12,
       auto, approve: (call) => new Promise((ok) => L.pending.set(call.id, ok)),
       askUser: (q) => new Promise((ok) => L.pending.set(q.id, ok)) });
   } catch (e) { if (!ac.signal.aborted) emit({ t: "error", message: e.message }); }
   finally {
+    clearTimeout(chatTimer);
     L.apps?.close(); L.apps = null; L.pending.clear();
     const last = c.messages.slice(messageStart).reverse().find((m) => m.role === "assistant" && m.content);
     await completeGarageTurn({
@@ -458,16 +458,31 @@ if (req.method === "GET") {
         claimDir: join(store.dir, "dispatch-claims"),
         run: async (args) => JSON.parse(await gh(args))
       });
+      const workerAvailability = async (product) => {
+        if (process.env.NODE_ENV !== "production" && process.env.STUDIO_TEST_MODE === "1" && process.env.STUDIO_TEST_FREE_WORKER_AVAILABLE === "1") {
+          return { eligible: true, status: "test-eligible", reason: "" };
+        }
+        const policy = await readWorkerPolicy({
+          ghJson,
+          readManifest: () => readFileSync(join(product.dir, ".ai-org", "manifest.json"), "utf8")
+        });
+        return { eligible: policy.dispatchEligible === true, status: policy.status, reason: workerPolicyNote(policy) };
+      };
       const canDispatch = async () => {
         const verified = [];
         let reason = "No allowlisted product repository is registered.";
         for (const product of allowedProducts) {
+          const worker = await workerAvailability(product);
+          if (!worker.eligible) {
+            reason = product.name + ": " + (worker.reason || "provider-enforced zero-charge eligibility is unverified; dispatch is paused.");
+            continue;
+          }
           try {
             const info = await github.getRepository({ repository: product.repo });
             if (info.private === true) verified.push({ id: product.id, name: product.name, repo: product.repo });
-            else reason = `${product.name} repository is public. Make it private before sending founder tasks.`;
+            else reason = product.name + " repository is public. Make it private before sending founder tasks";
           } catch {
-            reason = `Could not verify privacy for ${product.repo}; founder task dispatch is paused.`;
+            reason = "Could not verify privacy for " + product.repo + "; founder task dispatch is paused";
           }
         }
         return { enabled: verified.length > 0, products: verified, reason: verified.length ? "" : reason };
@@ -483,6 +498,8 @@ if (req.method === "GET") {
           return allowedProducts.length === 1 ? allowedProducts[0] : null;
         },
         dispatch: async ({ task, product }) => {
+          const worker = await workerAvailability(product);
+          if (!worker.eligible) throw new Error(worker.reason || "Provider-enforced zero-charge eligibility is unverified; task dispatch is paused.");
           const productManifestPath = join(product.dir, ".ai-org", "manifest.json");
           let productManifest;
           try { productManifest = JSON.parse(readFileSync(productManifestPath, "utf8")); }
@@ -496,7 +513,8 @@ if (req.method === "GET") {
             title: task.title,
             description: task.description,
             requestId: task.requestId,
-            availableEngines: { free: true },
+            availableEngines: { free: worker.eligible },
+            providerEligibilityVerified: worker.eligible,
             github
           });
         }
