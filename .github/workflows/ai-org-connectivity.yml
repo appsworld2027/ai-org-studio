@@ -7,6 +7,6 @@ permissions:
 
 jobs:
   verify:
-    uses: appsworld2027/parent-plus-ai-org/.github/workflows/handbook-connectivity.yml@5c52f3e373a40f451071cb65d3b494d3e34baf04
+    uses: appsworld2027/parent-plus-ai-org/.github/workflows/handbook-connectivity.yml@7a26e5ec01b5491f0b0a5b8f1bf96ce9084d301d
     with:
-      handbook_ref: 5c52f3e373a40f451071cb65d3b494d3e34baf04
+      handbook_ref: 7a26e5ec01b5491f0b0a5b8f1bf96ce9084d301d
