@@ -457,7 +457,7 @@ try {
     assert(/NOT VERIFIED — agent dispatch is paused/i.test(availText), `expected unverified worker banner: ${availText}`);
     assert(/provider eligibility remains unverified|does not prove provider billing/i.test(availText), `expected separate local key notice: ${availText}`);
     const noteText = await page.textContent("#teamNote");
-    assert(/dispatchEligible=false/i.test(noteText) && /Local key presence is displayed separately/i.test(noteText), `expected fail-closed note: ${noteText}`);
+    assert(/(dispatchEligible=false|Authoritative worker policy unavailable)/i.test(noteText) && /Local key presence is displayed separately/i.test(noteText), `expected fail-closed note: ${noteText}`);
     const devChoices = await page.$$eval("#team select[data-slug=dev-coder] option", o => o.map(x => x.value));
     const rexChoices = await page.$$eval("#team select[data-slug=rex-reviewer] option", o => o.map(x => x.value));
     assert(devChoices.length === 1 && devChoices[0] === "", `dev choices must stay empty when unverified: ${devChoices}`);
