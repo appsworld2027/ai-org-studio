@@ -57,7 +57,7 @@ test("buildBoard: furthest item wins (contract PR at release beats the discovery
     issue(50, "Contract: Overdue fees", ["ai:delivery", "ai:release"], { pull_request: {}, branch: "ai/contract-needs-you-fees-overdue" }),
   ], runs: [] });
   const row = b.rows.find((r) => r.slug === "needs-you-fees-overdue");
-  assert.equal(row.stage, "demo"); assert.equal(row.kind, "loop"); assert.equal(row.items.length, 2);
+  assert.equal(row.stage, "release"); assert.equal(row.kind, "loop"); assert.equal(row.items.length, 2);
 });
 test("buildBoard: non-backlog loop items get their own row (e.g. a QA-lab fix)", () => {
   const b = buildBoard({ backlog: [], issues: [issue(43, "QA lab nightly: failing checks", ["ai:fix"])], runs: [] });
