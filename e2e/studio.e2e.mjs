@@ -526,7 +526,7 @@ try {
       await inbox.getByLabel("Task title").fill("E2E founder request");
       await inbox.getByLabel("Requested outcome").fill("Review the registration journey and report its top three edge cases.");
       await inbox.getByRole("button", { name: "Send to AI Org" }).click();
-      await page.waitForFunction(() => document.querySelector("#founder-inbox-dialog")?.innerText.includes("Submitted to the canonical AI Org worker"), null, { timeout: 12000 });
+      await page.waitForFunction(() => document.querySelector("#founder-inbox-dialog")?.innerText.includes("worker execution is not yet verified"), null, { timeout: 12000 });
       assert(await inbox.getByText("Open AI Org issue #500").isVisible(), "GitHub issue link displayed");
       assert(submittedPayload?.requestId, "the browser submitted a stable idempotency key");
       const firstIssues = JSON.parse(readFileSync(join(home, "fake-dispatched-issues.json"), "utf8"));
