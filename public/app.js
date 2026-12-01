@@ -903,23 +903,23 @@
 
       // Fix progress (for fix detail)
       if (detail.task) {
-        content.append(el("h4", { text: "Fix task" }));
+        content.append(el("h4", { text: "Reported task breakdown (unverified)" }));
         content.append(el("pre", { text: detail.task.text || detail.task.raw }));
       }
       if (detail.devProgress?.length) {
-        content.append(el("h4", { text: "Dev progress" }));
+        content.append(el("h4", { text: "Dev progress reports (unverified)" }));
         for (const d of detail.devProgress) {
           content.append(el("pre", { class: "small", text: d.text || d.raw }));
         }
       }
       if (detail.qaResults?.length) {
-        content.append(el("h4", { text: "QA results" }));
+        content.append(el("h4", { text: "QA reports (unverified)" }));
         for (const q of detail.qaResults) {
           content.append(el("pre", { class: "small", text: q.text || q.raw }));
         }
       }
       if (detail.review?.length) {
-        content.append(el("h4", { text: "Review" }));
+        content.append(el("h4", { text: "Review reports (unverified)" }));
         for (const r of detail.review) {
           content.append(el("pre", { class: "small", text: r.text || r.raw }));
         }
