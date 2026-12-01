@@ -9,6 +9,9 @@ test("QA comments are reported, never promoted to verified PASS", () => {
   assert.equal(qa.verified, false);
   assert.match(qa.summary, /exact candidate revision/);
   assert.equal(getQASummary([], 42).status, "unknown");
+  const older = { ...comments[0], created_at: "2026-11-30T00:00:00Z", body: "Quinn: older report" };
+  const newer = { ...comments[0], created_at: "2026-12-01T00:00:00Z", body: "Quinn: latest report" };
+  assert.equal(getQASummary([older, newer], 42).reportedText, "Quinn: latest report");
 });
 
 test("review comments are reported, never promoted to independent approval", () => {
