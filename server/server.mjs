@@ -637,8 +637,7 @@ if (req.method === "GET") {
     }
     if ((m = path.match(/^\/api\/products\/([a-z0-9-]+)\/feedback\/submit$/)) && req.method === "POST") {
       const p = store.products.get(m[1]); if (!p) return json(res, 404, { error: "No such product" });
-      if (process.env.STUDIO_LEGACY_FEEDBACK_WRITES !== "true") return json(res, 403, { error: "GitHub feedback writes disabled; use Founder Inbox for local corrections." });
-    return json(res, 200, await feedbackSubmit(p, await readBody(req)));
+      return json(res, 403, { error: "Feedback submission is paused until Studio can create and observe a canonical AI Org correction task. No worker dispatch is verified." });
     }
     if ((m = path.match(/^\/api\/products\/([a-z0-9-]+)\/feedback\/fixes$/)) && req.method === "GET") {
       const p = store.products.get(m[1]); if (!p) return json(res, 404, { error: "No such product" });
