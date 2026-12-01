@@ -11,8 +11,8 @@ export const STAGES = [
   { id: "tests", name: "Tests" },
   { id: "build", name: "Build" },
   { id: "qa", name: "QA + review" },
-  { id: "demo", name: "Demo" },
-  { id: "shipped", name: "Shipped" },
+  { id: "demo", name: "Founder test" },
+  { id: "release", name: "Release" },
 ];
 
 // label -> [stage id, who acts, "agent" | "founder" | "loop" | "blocked"]
@@ -34,16 +34,15 @@ const LABEL_STAGE = {
   "ai:qa": ["qa", "Quinn, tester", "agent"],
   "ai:review": ["qa", "Rex, reviewer", "agent"],
   "ai:delivery": ["demo", "Loop controller", "loop"],
-  "ai:release-ops": ["demo", "Sam, release operations", "agent"],
-  "ai:release": ["demo", "Sam, release checks", "loop"],
+  "ai:release-ops": ["release", "Sam, release operations", "agent"],
+  "ai:release": ["release", "Sam, release verification", "loop"],
   "ai:founder-test": ["demo", "Founder test", "founder_test"],
   "ai:blocked": [null, "Needs a decision", "blocked"],
 };
 // When several labels are present, the later lifecycle stage wins; blocked always wins.
 const ORDER = ["ai:discovery", "ai:founder-decision", "ai:plan", "ai:lane-a", "ai:lane-b", "ai:design",
   "ai:tests", "ai:tests-review", "ai:tests-signoff", "ai:contract", "ai:build", "ai:database",
-  "ai:integration", "ai:fix", "ai:qa", "ai:review", "ai:delivery", "ai:release-ops", "ai:release",
-  "ai:founder-test", "ai:blocked"];
+  "ai:integration", "ai:fix", "ai:qa", "ai:review", "ai:delivery", "ai:founder-test", "ai:release-ops", "ai:release", "ai:blocked"];
 
 // Which AI engine ran (or is running) an agents-workflow job, read from its step names. Never guessed: no match means "Unknown".
 export function toolFromSteps(steps = []) {
