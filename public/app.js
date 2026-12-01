@@ -677,14 +677,15 @@
   // ---------- Feedback Workflow ----------
   const FEEDBACK_STATES = {
     delivered: "Delivered — waiting for review",
-    feedback_given: "Feedback sent — AI Org working",
-    fix_in_progress: "Fix in progress — Dev coding",
-    qa_in_progress: "QA in progress — Quinn testing",
-    review_in_progress: "Review in progress — Rex reviewing",
-    ready_for_test: "Ready for your test",
-    accepted: "Accepted — shipping",
-    shipped: "Shipped",
-    blocked: "Blocked — needs decision"
+    feedback_given: "Feedback comment recorded — worker not verified",
+    fix_in_progress: "Fix stage assigned — execution unverified",
+    qa_in_progress: "QA stage assigned — run unverified",
+    review_in_progress: "Review stage assigned — verdict unverified",
+    ready_for_test: "Verified preview available",
+    preview_pending: "Founder-test PR — preview not verified",
+    accepted: "Founder accepted — release not implied",
+    shipped: "Merged — verify target branch",
+    blocked: "Blocked — inspect canonical evidence"
   };
 
   function renderStateBadge(state) {
@@ -710,7 +711,10 @@
     left.append(el("b", { text: item.title }));
     left.append(el("small", { text: item.slug ? `[${item.slug}]` : "" }));
     if (item.previewUrl) {
-      left.append(el("a", { class: "linkish small", href: item.previewUrl, target: "_blank", rel: "noopener", text: "Preview" }));
+      left.append(el("a", { class: "linkish small", href: item.previewUrl, target: "_blank", rel: "noopener", text: "Verified preview" }));
+    }
+    if (item.pullRequestUrl) {
+      left.append(el("a", { class: "linkish small", href: item.pullRequestUrl, target: "_blank", rel: "noopener", text: item.previewUrl ? "Pull request" : "PR · no verified preview" }));
     }
     left.append(el("a", { class: "linkish small", href: item.url, target: "_blank", rel: "noopener", text: "GitHub" }));
 
@@ -719,14 +723,12 @@
 
     // QA summary
     if (item.qa && item.qa.status !== "unknown") {
-      const qaBadge = el("span", { class: `st ${item.qa.status === "passed" ? "st-done" : "st-blocked"}`, text: `QA: ${item.qa.status}` });
-      right.append(qaBadge);
+      right.append(el("span", { class: "st st-none", text: "QA report · unverified" }));
     }
 
-    // Review verdict
+    // Review comments are reported context, not an independent exact-commit verdict.
     if (item.review && item.review.verdict !== "pending") {
-      const reviewBadge = el("span", { class: `st ${item.review.verdict === "approve" ? "st-done" : "st-blocked"}`, text: `Review: ${item.review.verdict}` });
-      right.append(reviewBadge);
+      right.append(el("span", { class: "st st-none", text: "Review report · unverified" }));
     }
 
     // Founder feedback already given
@@ -801,7 +803,8 @@
         confList.replaceChildren();
         for (const c of conflictsRes.conflicts) {
           const row = el("div", { class: "feedback-item conflict" });
-          row.append(el("b", { text: `Conflict in ${c.title} [${c.slug}]` }));
+          row.append(el("b", { text: `Potential feedback conflict in ${c.title} [${c.slug}]` }));
+          row.append(el("small", { text: "Keyword heuristic only — not a confirmed contradiction." }));
           row.append(el("small", { text: c.feedbacks.map(f => `/${f.type} ${f.text}`).join("; ") }));
           confList.append(row);
         }
@@ -809,20 +812,24 @@
         $("#feedbackConflicts").hidden = true;
       }
 
-      // Usage
+      // Usage: never display placeholder zeroes as measured consumption.
+      $("#feedbackUsage").hidden = false;
+      $("#feedbackUsageNote").textContent = usageRes.note || "No verified per-agent feedback usage is available.";
+      const t = $("#feedbackUsageTable");
+      t.replaceChildren();
       if (usageRes.agents?.length) {
-        $("#feedbackUsage").hidden = false;
-        const t = $("#feedbackUsageTable");
-        t.replaceChildren(el("div", { class: "trk head", role: "row" }, ...["Agent", "Model", "Tokens In", "Tokens Out", "Cost"].map(h => el("div", { role: "columnheader", text: h }))));
+        t.append(el("div", { class: "trk head", role: "row" }, ...["Agent", "Model", "Tokens In", "Tokens Out", "Cost"].map(h => el("div", { role: "columnheader", text: h }))));
         for (const a of usageRes.agents) {
           t.append(el("div", { class: "trk", role: "row" },
             el("div", { role: "rowheader" }, el("b", { text: a.name }), el("small", { text: a.role })),
-            el("div", { role: "cell", text: a.model || "—" }),
-            el("div", { role: "cell", text: a.tokensIn || "—" }),
-            el("div", { role: "cell", text: a.tokensOut || "—" }),
-            el("div", { role: "cell", text: a.cost ? `$${a.cost.toFixed(4)}` : "—" })
+            el("div", { role: "cell", text: a.model || "Unknown" }),
+            el("div", { role: "cell", text: a.tokensIn ?? "Unknown" }),
+            el("div", { role: "cell", text: a.tokensOut ?? "Unknown" }),
+            el("div", { role: "cell", text: a.cost == null ? "Unknown" : `${a.cost.toFixed(4)}` })
           ));
         }
+      } else {
+        t.append(el("div", { class: "idle", text: "No verified per-agent feedback usage records." }));
       }
 
     } catch (e) {
@@ -861,24 +868,23 @@
       header.append(renderStateBadge(detail.state));
       content.append(header);
 
-      // Actions for deliveries
+      // Feedback actions stay unavailable until the canonical correction-task path is implemented and verified.
       if (type !== "fix" && [FEEDBACK_STATES.delivered, FEEDBACK_STATES.feedback_given].includes(detail.state)) {
-        const actions = el("div", { class: "fb-actions" });
-        actions.append(el("button", { class: "primary small", text: "Accept", onclick: () => submitFeedback(id, "approve", "") }));
-        actions.append(el("button", { class: "ghost small", text: "Request changes", onclick: () => promptFeedback(id, "changes") }));
-        actions.append(el("button", { class: "ghost small", text: "Discuss", onclick: () => promptFeedback(id, "discuss") }));
-        content.append(actions);
+        content.append(el("div", { class: "idle", text: detail.feedbackActionReason || "Feedback submission is paused until canonical AI Org correction dispatch is verified." }));
       }
 
-      // Preview link
+      // Only a successful preview deployment is a founder-test link. A PR URL is not a product preview.
       if (detail.previewUrl) {
-        content.append(el("a", { class: "primary", href: detail.previewUrl, target: "_blank", rel: "noopener", text: "Open preview to test" }));
+        content.append(el("a", { class: "primary", href: detail.previewUrl, target: "_blank", rel: "noopener", text: "Open verified product preview" }));
+      } else if (detail.pullRequestUrl) {
+        content.append(el("p", { class: "small muted", text: "No verified preview deployment is attached. The pull request page is not a product test preview." }));
+        content.append(el("a", { class: "linkish", href: detail.pullRequestUrl, target: "_blank", rel: "noopener", text: "Open pull request (evidence only)" }));
       }
 
       // QA section
       if (detail.qa) {
         const qa = el("details", { open: true });
-        qa.append(el("summary", { text: `QA: ${detail.qa.status}` }));
+        qa.append(el("summary", { text: detail.qa.verified ? `QA: ${detail.qa.status}` : `QA report: ${detail.qa.status} (unverified)` }));
         qa.append(el("pre", { text: detail.qa.summary }));
         if (detail.qa.details?.length) {
           qa.append(el("small", { text: detail.qa.details.map(d => `${d.at}: ${d.text}`).join("\n") }));
@@ -889,7 +895,7 @@
       // Review section
       if (detail.review) {
         const rev = el("details", { open: true });
-        rev.append(el("summary", { text: `Review: ${detail.review.verdict}` }));
+        rev.append(el("summary", { text: detail.review.verified ? `Review: ${detail.review.verdict}` : `Review report: ${detail.review.verdict} (unverified)` }));
         rev.append(el("pre", { text: detail.review.summary }));
         content.append(rev);
       }
