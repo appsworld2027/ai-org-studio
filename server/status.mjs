@@ -5,7 +5,7 @@
 export const STAGES = [
   { id: "idea", name: "Idea" },
   { id: "contract", name: "Contract" },
-  { id: "approve", name: "Your OK" },
+  { id: "approve", name: "Founder decision" },
   { id: "plan", name: "Plan" },
   { id: "design", name: "Design" },
   { id: "tests", name: "Tests" },
@@ -18,7 +18,7 @@ export const STAGES = [
 // label -> [stage id, who acts, "agent" | "founder" | "loop" | "blocked"]
 const LABEL_STAGE = {
   "ai:discovery": ["contract", "Maya, product manager", "agent"],
-  "ai:founder-decision": ["approve", "You", "founder"],
+  "ai:founder-decision": ["approve", "Founder decision", "founder"],
   "ai:plan": ["plan", "Arjun, AI CPTO", "agent"],
   "ai:lane-a": ["plan", "Kiran, project manager A", "agent"],
   "ai:lane-b": ["plan", "Leela, project manager B", "agent"],
@@ -36,7 +36,7 @@ const LABEL_STAGE = {
   "ai:delivery": ["demo", "Loop controller", "loop"],
   "ai:release-ops": ["demo", "Sam, release operations", "agent"],
   "ai:release": ["demo", "Sam, release checks", "loop"],
-  "ai:founder-test": ["demo", "You", "founder"],
+  "ai:founder-test": ["demo", "Founder test", "founder_test"],
   "ai:blocked": [null, "Needs a decision", "blocked"],
 };
 // When several labels are present, the later lifecycle stage wins; blocked always wins.
@@ -52,8 +52,7 @@ export function toolFromSteps(steps = []) {
   if (/groq/i.test(s.name)) return "Free engine (Groq)";
   if (/nvidia nim/i.test(s.name)) return "Free engine (NVIDIA NIM)";
   if (/free engine/i.test(s.name)) return "Free engine (provider unknown)";
-  if (/codex/i.test(s.name)) return "Codex";
-  if (/claude code/i.test(s.name)) return "Claude Code (GitHub Actions)";
+  if (/codex|claude code/i.test(s.name)) return "Legacy subscription engine (unapproved)";
   return "Unknown";
 }
 
@@ -92,10 +91,10 @@ export function stageOf(labels = []) {
 }
 
 // Builds the board: one row per backlog feature plus any loop item not on the backlog.
-// issues: GitHub issues+PRs (REST shape); runs: workflow runs; previews: { [branch]: url }.
+// issues: GitHub issues+PRs (REST shape); runs: workflow runs; previews: { [exact PR head SHA]: verified URL }.
 export function buildBoard({ backlog = [], issues = [], runs = [], previews = {}, jobs = {}, checks = {}, now = Date.now() }) {
   const rows = new Map();
-  for (const b of backlog) rows.set(b.slug, { slug: b.slug, title: b.title, ref: b.ref, stage: b.done ? "shipped" : "idea", who: b.done ? "Shipped" : "Queued", kind: b.done ? "done" : "queued", items: [] });
+  for (const b of backlog) rows.set(b.slug, { slug: b.slug, title: b.title, ref: b.ref, stage: "idea", who: b.done ? "Backlog marked done (unverified)" : "Queued", kind: b.done ? "reported_done" : "queued", items: [] });
   const loopItems = issues.filter((i) => (i.labels || []).some((l) => String(l.name || l).startsWith("ai:")));
   for (const it of loopItems) {
     const labels = it.labels.map((l) => l.name || l);
@@ -131,7 +130,7 @@ export function buildBoard({ backlog = [], issues = [], runs = [], previews = {}
   // Demo Pack preview: a founder-test PR whose branch has a preview URL.
   let demo = null;
   for (const row of rows.values()) for (const i of row.items) if (i.labels.includes("ai:founder-test") && i.isPR) {
-    const url = previews[i.branch] || previews[`ai/contract-${row.slug}`];
+    const url = previews[i.commit];
     if (url) demo = { feature: row.title, url, number: i.number };
   }
   // Tests and deployment per feature: check runs on its pull request, and its preview link.
@@ -139,7 +138,7 @@ export function buildBoard({ backlog = [], issues = [], runs = [], previews = {}
     const pr = row.items.find((i) => i.isPR && i.commit);
     const cs = pr ? checks[pr.commit] || [] : [];
     row.tests = pr && cs.length ? { total: cs.length, passed: cs.filter((c) => c.conclusion === "success").length, failed: cs.filter((c) => ["failure", "cancelled", "timed_out"].includes(c.conclusion)).length, running: cs.filter((c) => c.status !== "completed").length, url: pr.url } : null;
-    row.deploy = row.items.map((i) => previews[i.branch]).find(Boolean) || previews[`ai/contract-${row.slug}`] || null;
+    row.deploy = row.items.map((i) => previews[i.commit]).find(Boolean) || null;
   }
   const list = [...rows.values()];
   const waiting = list.filter((r) => r.kind === "founder");
@@ -174,7 +173,7 @@ export function feedFrom(comments = [], limit = 8) {
       text = `${agent[1]}: ${rest.slice(0, 140)}${rest.length > 140 ? "…" : ""}`;
     } else if (/^\/(approve|changes|next|stop)/i.test(body)) {
       const cmd = body.match(/^\/(\w+)/)[1].toLowerCase();
-      text = { approve: "You approved", changes: "You asked for changes", next: "You asked for the next feature", stop: "You stopped the item" }[cmd];
+      text = { approve: "Approval command posted", changes: "Change request posted", next: "Next-feature request posted", stop: "Stop command posted" }[cmd];
     } else continue;
     out.push({ actor: c.user?.login || null, at: c.created_at, number: Number(n) || null, text, url: c.html_url });
     if (out.length >= limit) break;
