@@ -153,8 +153,10 @@ export function buildBoard({ backlog = [], issues = [], runs = [], previews = {}
   const decisions = list.flatMap((row) => row.items.filter((item) => item.labels.includes("ai:founder-decision") && !item.labels.includes("ai:blocked")));
   const quality = runs.filter((run) => run.status === "completed" && /quality|checks|qa|acceptance|verif/i.test(run.name || "")).slice(0, 6)
     .map((run) => ({ name: run.name, conclusion: run.conclusion, commit: run.head_sha, url: run.html_url }));
+  const previewPending = list.filter((row) => row.kind === "preview_pending").length;
   const overview = {
     completed: list.filter((row) => row.kind === "done").length,
+    reportedDone: list.filter((row) => row.kind === "reported_done").length,
     blocked: list.filter((row) => row.kind === "blocked").length,
     upcoming: list.filter((row) => row.kind === "queued").length,
     ongoing: list.filter((row) => ["agent", "loop", "founder"].includes(row.kind)).length,
