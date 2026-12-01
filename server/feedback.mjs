@@ -14,7 +14,7 @@ export const FEEDBACK_STATES = {
   MERGED: "merged",                   // PR merged into its target; release is separate
   BLOCKED: "blocked",                 // ai:blocked label
   PREVIEW_PENDING: "preview_pending", // founder-test PR exists but no verified preview deployment
-  CLOSED_UNVERIFIED: "closed_unverified", // issue closed; merge/integration not established
+  CLOSED_UNVERIFIED: "closed_unverified", // issue or PR closed; merge/integration not established
 };
 
 function slugOf(title = "") {
@@ -178,7 +178,7 @@ export async function feedbackDeliveries(p) {
       title: pr.title.replace(/\s*\[[a-z0-9-]+\]\s*$/, ""),
       slug,
       type: "pr",
-      state: pr.merged_at ? FEEDBACK_STATES.MERGED : previewUrl ? FEEDBACK_STATES.READY_FOR_TEST : FEEDBACK_STATES.PREVIEW_PENDING,
+      state: pr.merged_at ? FEEDBACK_STATES.MERGED : pr.state === "closed" ? FEEDBACK_STATES.CLOSED_UNVERIFIED : previewUrl ? FEEDBACK_STATES.READY_FOR_TEST : FEEDBACK_STATES.PREVIEW_PENDING,
       previewUrl,
       pullRequestUrl: pr.html_url,
       qa,
@@ -217,7 +217,7 @@ export async function feedbackDeliveryDetail(p, number) {
     title: issue.title.replace(/\s*\[[a-z0-9-]+\]\s*$/, ""),
     slug,
     body: issue.body,
-    state: pr?.merged_at ? FEEDBACK_STATES.MERGED : (!pr && issue.state === "closed") ? FEEDBACK_STATES.CLOSED_UNVERIFIED :
+    state: pr?.merged_at ? FEEDBACK_STATES.MERGED : (pr?.state === "closed" || (!pr && issue.state === "closed")) ? FEEDBACK_STATES.CLOSED_UNVERIFIED :
            labels.includes("ai:founder-test") ? previewUrl ? FEEDBACK_STATES.READY_FOR_TEST : FEEDBACK_STATES.PREVIEW_PENDING :
            labels.includes("ai:blocked") ? FEEDBACK_STATES.BLOCKED :
            feedbackComments.length ? FEEDBACK_STATES.FEEDBACK_GIVEN : FEEDBACK_STATES.DELIVERED,
