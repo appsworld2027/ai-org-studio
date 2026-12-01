@@ -10,7 +10,7 @@ test("legacy Claude/Codex adapters are disabled in normal runtime", () => {
 
 test("legacy adapters are available only to the isolated test harness", () => {
   assert.equal(legacyEnginesEnabled({ NODE_ENV: "test", STUDIO_TEST_MODE: "1" }), true);
-  assert.equal(legacyEnginesEnabled({ NODE_ENV: "development", STUDIO_TEST_MODE: "1" }), true);
+  assert.equal(legacyEnginesEnabled({ NODE_ENV: "development", STUDIO_TEST_MODE: "1" }), false);
 });
 
 test("production cannot enable legacy adapters, even with the test flag", () => {
