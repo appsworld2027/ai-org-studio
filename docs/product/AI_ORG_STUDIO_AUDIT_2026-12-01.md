@@ -37,6 +37,7 @@ The current main CI run [46712125347](https://github.com/appsworld2027/ai-org-st
 | A09 | High | Root feature contract and compliance guide still described founder-approved Claude/Codex subscriptions, paid-plan use and “never merge to main”; stale feedback contract described Codex/Claude Opus assignments. | Reconciled product, feedback and compliance contracts to the current Master Charter and zero-unmerged policy. |
 | A10 | Medium | Manifest required founder approval before every merge, conflicting with no routine task approvals. | Updated approval rule to reserve founder authority for material strategy, spend, destructive/privacy/security risk and general-user release; retained `autoMerge:false`. |
 | A11 | Medium | Apps dialog implied every AI/agent could use local connectors. | Clarified that the connectors are for the Studio local helper and do not authorize the canonical worker. |
+| A12 | High | Main dashboard keyed previews by branch, accepted any successful deployment environment, and treated a checked backlog box as shipped. Founder activity feed also said “You approved” without identity proof. | Preview now requires a successful HTTPS Preview deployment bound to the exact PR head SHA; dashboard uses SHA keys; backlog completion is reported separately and not counted as verified completion; command feed reports the GitHub actor rather than assuming the founder. |
 
 ## Feature coverage against S01–S16
 
