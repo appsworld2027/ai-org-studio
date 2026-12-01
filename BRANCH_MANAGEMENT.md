@@ -2,6 +2,12 @@
 
 Founder directive — 30 November 2026. Mandatory for every AppsWorld repository, contributor, AI tool, agent, scheduled worker and development task. The canonical copy is https://github.com/appsworld2027/parent-plus-ai-org/blob/main/BRANCH_MANAGEMENT.md; this repository carries an offline copy. Read it at task start and again before completion. This rule applies alongside repository-specific protected paths, required checks/reviews, explicit release approval, data safety and platform permissions. It grants no extra deployment, branch deletion, force-push or security-bypass authority.
 
+## AI tool branch names and limits
+
+Use the case-sensitive prefix `chatgpt` for ChatGPT, `Gemini` for Gemini, and `Claude` for Claude. Every AI work branch must follow the prefix with a hyphen and a short, descriptive purpose, such as `chatgpt-branch-consolidation`, `Gemini-pilot-review`, or `Claude-workflow-fix`. Reuse an existing branch when its scope matches and avoid parallel branches for the same work. Count every remote branch belonging to the tool, including legacy names and merged branches whose refs still exist.
+
+Each tool may have at most three remote branches in each repository. Before creating a branch, refresh the remote inventory and check the tool's count. At three, reuse or consolidate a branch before creating another. Above three, pause all other branch work for that tool and first merge its outstanding branches into their recorded receiving branch, verify the merged changes, and reconcile the inventory to three or fewer before resuming. Retire verified merged branches under the branch preservation policy. Record the count and evidence in the integration register.
+
 ## 1. Core principle
 
 Whenever you create or open a working branch for a task, you own integration into its designated parent/base. A task is NOT complete merely because code is written, tests pass on the feature branch, changes are committed/pushed, a PR exists, the parent was merged INTO the feature branch or the PR is awaiting approval/merge. The intended changes must be integrated into the parent and verified. Do not transfer integration housekeeping to the founder.
