@@ -63,7 +63,7 @@ const port = await freePort();
 const failFlag = join(tmp, "gh-down");
 const fakeEngine = (name) => `printf '${name} ready (mode=%s, product=%s) model=%s effort=%s\\n' "$STUDIO_MODE" "$STUDIO_PRODUCT" "$STUDIO_MODEL" "$STUDIO_EFFORT"; while IFS= read -r line; do line=$(printf '%s' "$line" | sed -e 's/\\x1b\\[200~/<paste>/g' -e 's/\\x1b\\[201~/<\\/paste>/g'); printf '${name} heard: %s\\n' "$line"; printf '%s\\n' "$line" >> "$STUDIO_HEARD_FILE"; done`;
 const TOKEN = "e2e-test-key-0123456789";
-// CI always uses deterministic CLI stand-ins. A local diagnostic may opt into a real CLI explicitly; no paid model is called here.
+// The harness always uses deterministic CLI stand-ins; real subscription CLIs are never permitted.
 const anthropicPort = await freePort(), openaiPort = await freePort();
 
 const engineHome = join(tmp, "engine-home"); mkdirSync(join(engineHome, ".codex"), { recursive: true });
@@ -79,10 +79,9 @@ writeFileSync(join(gitShimDir, "git"), readFileSync(join(ROOT, "e2e/fake/git")),
 const realGit = execFileSync("which", ["git"], { encoding: "utf8" }).trim();
 execFileSync("git", ["-C", garageDir, "remote", "set-url", "origin", "https://github.com/example/studio-private-fixture.git"]);
 const fakeModels = startFakeModels({ anthropicPort, openaiPort, projectDir: prod, garageDir: join(garageDir, "parent-plus") });
-// No pre-trust here: the Studio itself must mark the product folder trusted for Claude Code and Codex.
-const realClaude = process.env.STUDIO_REAL_CLAUDE || "", realCodex = process.env.STUDIO_REAL_CODEX || "";
-const env = { ...process.env, PATH: gitShimDir + ":" + process.env.PATH, REAL_GIT: realGit, FAKE_GARAGE_ROOT: garageDir, FAKE_GARAGE_REMOTE: garageRemote, HOME: engineHome, ANTHROPIC_BASE_URL: `http://127.0.0.1:${anthropicPort}`, ANTHROPIC_API_KEY: "sk-ant-test", STUDIO_TEST_MODE: "1", STUDIO_TEST_FREE_WORKER_AVAILABLE: "1", CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1", FAKE_OPENAI_KEY: "test",
-  STUDIO_CLAUDE_BIN: realClaude || join(ROOT, "e2e/fake/claude"), STUDIO_CODEX_BIN: realCodex || join(ROOT, "e2e/fake/codex"),
+// Isolated compatibility coverage uses fake CLI binaries only; no real subscription CLI or account is permitted.
+const env = { ...process.env, PATH: gitShimDir + ":" + process.env.PATH, REAL_GIT: realGit, FAKE_GARAGE_ROOT: garageDir, FAKE_GARAGE_REMOTE: garageRemote, HOME: engineHome, ANTHROPIC_BASE_URL: `http://127.0.0.1:${anthropicPort}`, ANTHROPIC_API_KEY: "sk-ant-test", NODE_ENV: "test", STUDIO_TEST_MODE: "1", STUDIO_TEST_FREE_WORKER_AVAILABLE: "1", CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1", FAKE_OPENAI_KEY: "test",
+  STUDIO_CLAUDE_BIN: join(ROOT, "e2e/fake/claude"), STUDIO_CODEX_BIN: join(ROOT, "e2e/fake/codex"),
   STUDIO_CODEX_CONFIG: ['model_provider="fake"', 'model_providers.fake.name="fake"', `model_providers.fake.base_url="http://127.0.0.1:${openaiPort}/v1"`, 'model_providers.fake.env_key="FAKE_OPENAI_KEY"', 'model_providers.fake.wire_api="responses"', 'model_providers.fake.supports_websockets=false', 'model="gpt-fake"'].join("\n"), STUDIO_HOME: home, STUDIO_GARAGE: garageDir, STUDIO_GARAGE_REPO: "example/studio-private-fixture", FAKE_GARAGE_DIR: join(garageDir, "parent-plus"), STUDIO_PORT: String(port), STUDIO_HOST: "127.0.0.1", STUDIO_TOKEN: TOKEN, STUDIO_GH: join(ROOT, "e2e/fake/gh"),
   STUDIO_CONFIG: join(tmp, "none.json"), FAKE_GH_FAIL: failFlag, STUDIO_BOARD_TTL_MS: "500", STUDIO_POLL_MS: "1000", STUDIO_WORKSPACE: join(tmp, "ws"),
   STUDIO_HEARD_FILE: join(tmp, "heard.txt"), STUDIO_CMD_CLAUDE: fakeEngine("CLAUDE"), STUDIO_CMD_CODEX: fakeEngine("CODEX"), WEB_HOST: "", CODESPACE_NAME: "", STUDIO_PUBLIC_URL: "" };
@@ -146,14 +145,14 @@ try {
 
   // The terminal is now an advanced view behind "Terminal view"; the default for Claude Code / Codex is the chat.
   const openTerm = async (eng) => { await page.click(`.eng[data-eng=${eng}]`); await page.waitForSelector("#ePane:not([hidden])"); await page.click("#eAdvanced"); await page.waitForSelector("#termPane:not([hidden])"); };
-  await check("ST-02", "Claude Code terminal view (advanced) starts for this product and receives typing", async () => {
+  await check("ST-02", "test-only Claude compatibility fixture starts and receives typing", async () => {
     assert(await page.isVisible("#ePane") && await page.isHidden("#termPane"), "Claude Code opens as a chat, not a terminal");
     await page.click("#eAdvanced"); await page.waitForSelector("#termPane:not([hidden])");
     await waitTerm(/CLAUDE ready \(mode=new, product=Parent Plus\)/);
     await page.click("#term"); await page.keyboard.type("what is next on the backlog"); await page.keyboard.press("Enter");
     await waitTerm(/CLAUDE heard: what is next on the backlog/);
   });
-  await check("ST-03", "Codex screen starts; switching back keeps Claude's chat", async () => {
+  await check("ST-03", "test-only Codex compatibility fixture starts; switching preserves the other test chat", async () => {
     await openTerm("codex"); await waitTerm(/CODEX ready/);
     await openTerm("claude"); await waitTerm(/CLAUDE heard: what is next on the backlog/);
   });
