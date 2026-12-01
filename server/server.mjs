@@ -38,6 +38,7 @@ import { UPLOAD_DIR, UPLOAD_MAX, safeUploadName, readRaw, ensureIgnored, pruneUp
 import { publicUrl, platform } from "./platform.mjs";
 import { ENGINE_MODELS, plan as teamPlanFor, parseAgent, canonicalWorkerModelAvailability } from "./team.mjs";
 import { readWorkerPolicy, workerPolicyNote } from "./worker-policy.mjs";
+import { legacyEnginesEnabled } from "./legacy-engine-policy.mjs";
 
 scrubPaidEnv();
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -199,10 +200,12 @@ function prototype(p, name) {
 }
 
 // ---------- legacy local terminal engines: separate from canonical AI Org execution ----------
-const TERMINAL = {
-  claude: { name: "Claude Code", cmd: process.env.STUDIO_CMD_CLAUDE || `bash ${join(ROOT, "bin/engine.sh")} claude` },
-  codex: { name: "Codex", cmd: process.env.STUDIO_CMD_CODEX || `bash ${join(ROOT, "bin/engine.sh")} codex` },
-};
+const LEGACY_ENGINES_ENABLED = legacyEnginesEnabled(process.env);
+const LEGACY_ENGINE_DISABLED = "Legacy Claude/Codex subscription adapters are disabled. Studio uses the free-only canonical AI Org route; local helper choices are advisory only.";
+const TERMINAL = LEGACY_ENGINES_ENABLED ? {
+  claude: { name: "Claude Code (test fixture)", cmd: process.env.STUDIO_CMD_CLAUDE || `bash ${join(ROOT, "bin/engine.sh")} claude` },
+  codex: { name: "Codex (test fixture)", cmd: process.env.STUDIO_CMD_CODEX || `bash ${join(ROOT, "bin/engine.sh")} codex` },
+} : {};
 const sessions = new Map(); // `${product}:${engine}` -> { term, buf, clients, exited }
 const MAX_BUF = 400_000;
 // Model / effort chosen above the Claude Code or Codex screen (per product + engine), applied on (re)start.
@@ -418,6 +421,10 @@ const server = http.createServer(async (req, res) => {
     }
     if (!cookieOk(req)) return send(res, 401, "This Studio is private. Open it with the link printed when it started (bash ~/ai-org-studio/bin/studio.sh).");
     if (req.method !== "GET" && !originOk(req)) return json(res, 403, { error: "Blocked: request did not come from the Studio page." });
+    if (!LEGACY_ENGINES_ENABLED && (
+      /^\/api\/engines\/(?:claude|codex)\//.test(path) ||
+      /^\/api\/products\/[a-z0-9-]+\/terminal\/(?:claude|codex)$/.test(path)
+    )) return json(res, 403, { error: LEGACY_ENGINE_DISABLED });
     if (STATIC[path]) { const f = join(ROOT, STATIC[path]); return send(res, 200, readFileSync(f), TYPES[extname(f)] || "application/octet-stream"); }
 
 
@@ -587,6 +594,7 @@ if (req.method === "GET") {
       }
     }
     if ((m = path.match(/^\/api\/products\/([a-z0-9-]+)\/terminal\/(claude|codex)$/))) {
+      if (!LEGACY_ENGINES_ENABLED) return json(res, 403, { error: LEGACY_ENGINE_DISABLED });
       const p = store.products.get(m[1]); if (!p) return json(res, 404, { error: "No such product" });
       const all = termPrefs(), k = `${p.id}:${m[2]}`;
       if (req.method === "GET") return json(res, 200, { ...TERMINAL_CHOICES[m[2]], current: all[k] || {} });
@@ -729,10 +737,13 @@ if (req.method === "GET") {
     if (path === "/api/engines/claude/login" && req.method === "GET") return json(res, 200, claudeLogin ? { done: claudeLogin.st.done, ok: claudeLogin.st.ok } : { done: false });
     if ((m = path.match(/^\/api\/products\/([a-z0-9-]+)\/chats$/))) {
       const p = store.products.get(m[1]); if (!p) return json(res, 404, { error: "No such product" });
-      if (req.method === "GET") return json(res, 200, { chats: store.chats.list(p.id) });
+      if (req.method === "GET") return json(res, 200, { chats: store.chats.list(p.id).filter(c => LEGACY_ENGINES_ENABLED || !["claude", "codex"].includes(c.engine)) });
       if (req.method === "POST") {
         const b = await readBody(req);
-        if (b.engine === "claude" || b.engine === "codex") return json(res, 200, store.chats.create(p.id, { engine: b.engine, model: /^[A-Za-z0-9._:\/-]{0,80}$/.test(b.model || "") ? b.model || "" : "", effort: EFFORTS.includes(b.effort) ? b.effort : "", mode: MODES.includes(b.mode) ? b.mode : "ask" }));
+        if (b.engine === "claude" || b.engine === "codex") {
+          if (!LEGACY_ENGINES_ENABLED) return json(res, 403, { error: LEGACY_ENGINE_DISABLED });
+          return json(res, 200, store.chats.create(p.id, { engine: b.engine, model: /^[A-Za-z0-9._:\/-]{0,80}$/.test(b.model || "") ? b.model || "" : "", effort: EFFORTS.includes(b.effort) ? b.effort : "", mode: MODES.includes(b.mode) ? b.mode : "ask" }));
+        }
         if (!validProvider(b.provider) || !validModel(b.model)) return json(res, 400, { error: "Pick a provider and model." });
         if (!modelAllowed(b.provider, b.model, process.env, store.keys.get(b.provider)?.base)) return json(res, 403, { error: BLOCKED });
         return json(res, 200, store.chats.create(p.id, { provider: b.provider, model: b.model }));
@@ -777,6 +788,7 @@ server.on("upgrade", (req, socket, head) => {
     });
   }
   if (url.pathname === "/echat") {
+    if (!LEGACY_ENGINES_ENABLED) return deny();
     const chatId = url.searchParams.get("chat") || ""; const c = store.chats.get(p.id, chatId); if (!c || !["claude", "codex"].includes(c.engine)) return deny();
     return wss.handleUpgrade(req, socket, head, (ws) => {
       engineChats.attach(p, chatId, ws);
