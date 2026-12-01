@@ -25,8 +25,8 @@ test("only a successful HTTPS Preview deployment is returned as a founder-test U
   const getJson = async (path) => {
     calls.push(path);
     if (path.includes("/deployments?")) return [
-      { id: 1, environment: "Production" },
-      { id: 2, environment: "Preview" }
+      { id: 1, sha: "abc123", environment: "Production" },
+      { id: 2, sha: "abc123", environment: "Preview" }
     ];
     if (path.endsWith("/deployments/2/statuses?per_page=10")) return [
       { state: "failure", environment_url: "https://failed.example" },
@@ -43,7 +43,7 @@ test("missing, unsuccessful or unsafe deployments never become preview links", a
   const none = await findPreviewUrl("org/repo", { head: { sha: "abc123" } }, async () => []);
   assert.equal(none, null);
   const unsafe = await findPreviewUrl("org/repo", { head: { sha: "abc123" } }, async (path) =>
-    path.includes("/deployments?") ? [{ id: 3, environment: "Preview" }] :
+    path.includes("/deployments?") ? [{ id: 3, sha: "abc123", environment: "Preview" }] :
       [{ state: "success", environment_url: "http://preview.example" }]);
   assert.equal(unsafe, null);
   assert.equal(await findPreviewUrl("org/repo", {}, async () => []), null);
