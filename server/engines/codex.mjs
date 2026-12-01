@@ -1,4 +1,4 @@
-// Codex as a chat engine: the official `codex app-server` (JSON-RPC over stdio), OpenAI's documented way for apps to
+// Legacy Codex adapter retained for isolated fake E2E compatibility only; never launch a real subscription CLI.
 // drive Codex. Runs with the user's own ChatGPT login (stored by Codex in ~/.codex; the Studio never reads it).
 import { spawn } from "node:child_process";
 import { describeTool, describeCommand, describeMcp } from "./describe.mjs";
