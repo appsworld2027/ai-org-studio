@@ -698,7 +698,7 @@
       review_in_progress: "st-agent",
       ready_for_test: "st-founder",
       accepted: "st-done",
-      shipped: "st-done",
+      merged: "st-done",
       blocked: "st-blocked"
     };
     return el("span", { class: `st ${colors[state] || "st-none"}`, text: FEEDBACK_STATES[state] || state });
