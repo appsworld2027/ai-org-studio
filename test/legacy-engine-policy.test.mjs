@@ -4,6 +4,8 @@ import { spawnSync } from "node:child_process";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { legacyEnginesEnabled } from "../server/legacy-engine-policy.mjs";
+import { startClaude } from "../server/engines/claude.mjs";
+import { startCodex } from "../server/engines/codex.mjs";
 
 test("legacy Claude/Codex adapters are disabled in normal runtime", () => {
   assert.equal(legacyEnginesEnabled({}), false);
@@ -27,5 +29,24 @@ test("retired launcher refuses direct Claude/Codex execution", () => {
     const result = spawnSync("bash", [resolve(root, "bin/engine.sh"), engine], { encoding: "utf8" });
     assert.equal(result.status, 64);
     assert.match(result.stderr, /engines are disabled/i);
+  }
+});
+
+test("legacy process adapters reject outside the isolated fake E2E environment", () => {
+  const previous = {
+    nodeEnv: process.env.NODE_ENV,
+    testMode: process.env.STUDIO_TEST_MODE,
+    fakeMode: process.env.STUDIO_E2E_FAKE_ENGINES
+  };
+  try {
+    process.env.NODE_ENV = "development";
+    delete process.env.STUDIO_TEST_MODE;
+    delete process.env.STUDIO_E2E_FAKE_ENGINES;
+    assert.throws(() => startClaude({ cwd: process.cwd(), env: {}, emit() {} }), /disabled outside isolated fake E2E tests/);
+    assert.throws(() => startCodex({ cwd: process.cwd(), env: {}, emit() {} }), /disabled outside isolated fake E2E tests/);
+  } finally {
+    if (previous.nodeEnv === undefined) delete process.env.NODE_ENV; else process.env.NODE_ENV = previous.nodeEnv;
+    if (previous.testMode === undefined) delete process.env.STUDIO_TEST_MODE; else process.env.STUDIO_TEST_MODE = previous.testMode;
+    if (previous.fakeMode === undefined) delete process.env.STUDIO_E2E_FAKE_ENGINES; else process.env.STUDIO_E2E_FAKE_ENGINES = previous.fakeMode;
   }
 });
