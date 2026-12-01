@@ -38,6 +38,7 @@ test("stageOf maps all routed AI Org roles to the founder lifecycle", () => {
   assert.equal(stageOf(["ai:integration"]).who, "Ravi, integration specialist");
   assert.equal(stageOf(["ai:release-ops"]).who, "Sam, release operations");
   assert.equal(stageOf(["ai:delivery", "ai:release"]).label, "ai:release");
+  assert.equal(stageOf(["ai:release"]).stage, "release");
   assert.equal(stageOf(["ai:release", "ai:blocked"]).kind, "blocked");
   assert.equal(stageOf(["bug"]), null);
 });
