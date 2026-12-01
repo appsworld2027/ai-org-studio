@@ -734,7 +734,7 @@
 
     // Founder feedback already given
     if (item.founderFeedback) {
-      const fb = el("span", { class: "st st-agent", text: `You: /${item.founderFeedback.type} ${item.founderFeedback.text.slice(0, 40)}` });
+      const fb = el("span", { class: "st st-agent", text: `Feedback command by ${item.founderFeedback.by || "unknown"}: /${item.founderFeedback.type} ${item.founderFeedback.text.slice(0, 40)}` });
       right.append(fb);
     }
 
