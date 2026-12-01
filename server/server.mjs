@@ -203,8 +203,8 @@ function prototype(p, name) {
 const LEGACY_ENGINES_ENABLED = legacyEnginesEnabled(process.env);
 const LEGACY_ENGINE_DISABLED = "Legacy Claude/Codex subscription adapters are disabled. Studio uses the free-only canonical AI Org route; local helper choices are advisory only.";
 const TERMINAL = LEGACY_ENGINES_ENABLED ? {
-  claude: { name: "Claude Code (test fixture)", cmd: process.env.STUDIO_CMD_CLAUDE || `bash ${join(ROOT, "bin/engine.sh")} claude` },
-  codex: { name: "Codex (test fixture)", cmd: process.env.STUDIO_CMD_CODEX || `bash ${join(ROOT, "bin/engine.sh")} codex` },
+  claude: { name: "Claude Code (test fixture)", cmd: process.env.STUDIO_CMD_CLAUDE || `bash ${join(ROOT, "e2e/fake/claude")}` },
+  codex: { name: "Codex (test fixture)", cmd: process.env.STUDIO_CMD_CODEX || `bash ${join(ROOT, "e2e/fake/codex")}` },
 } : {};
 const sessions = new Map(); // `${product}:${engine}` -> { term, buf, clients, exited }
 const MAX_BUF = 400_000;
