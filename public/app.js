@@ -590,7 +590,7 @@
   $("#btnRescan").onclick = async () => { await api(`/api/products/${product.id}`, { method: "PATCH", body: JSON.stringify({ rescan: true }) }); await reloadConfig(product.id); };
 
   // ---------- agents board ----------
-  const KIND = { agent: "assigned (execution unverified)", founder: "waiting for founder decision", founder_test: "founder test required", loop: "automatic checks", blocked: "blocked", done: "verified integration", reported_done: "backlog marked done (unverified)", queued: "not started" };
+  const KIND = { agent: "assigned (execution unverified)", founder: "waiting for founder decision", founder_test: "founder test required", preview_pending: "founder-test PR; preview unverified", loop: "automatic checks", blocked: "blocked", done: "verified integration", reported_done: "backlog marked done (unverified)", queued: "not started" };
   const initials = (who) => /^(An?|The)\b|AI Org|loop/i.test(who) ? "AI" : /^QA/.test(who) ? "QA" : who.charAt(0).toUpperCase();
   const ago = (iso) => { const m = Math.round((Date.now() - Date.parse(iso)) / 60000); return m < 1 ? "now" : m < 60 ? `${m} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : new Date(iso).toLocaleDateString(); };
   function renderBoard(b) {
@@ -605,7 +605,7 @@
       .map(([label, count]) => el("div", {}, el("dt", { text: label }), el("dd", { text: String(count) }))));
     $("#founderReportedDone").hidden = !reportedDone;
     $("#founderReportedDone").textContent = reportedDone ? `${reportedDone} backlog item(s) are marked done, but none count as completed without verified integration evidence.` : "";
-    $("#founderPreview").textContent = b.demo ? `Verified preview available for ${b.demo.feature}` : "No verified founder-test preview";
+    $("#founderPreview").textContent = b.demo ? `Verified preview available for ${b.demo.feature}` : b.previewPending ? `${b.previewPending} founder-test PR(s) have no verified preview` : "No verified founder-test preview";
     const quality = $("#founderQuality");
     quality.replaceChildren(...b.quality.map((r) => el("li", {}, el("a", { href: r.url, target: "_blank", rel: "noopener",
       text: `${r.name} · ${r.conclusion || "unavailable"}${r.commit ? ` · ${r.commit.slice(0, 7)}` : ""}` }))));
@@ -670,9 +670,9 @@
       t.append(el("div", { class: "trk", role: "row" }, el("div", { class: "name", role: "rowheader" }, el("b", { text: r.title }), el("small", { text: sub }), el("small", {}, `${tests} · `, r.deploy ? el("a", { href: r.deploy, target: "_blank", rel: "noopener", text: dep }) : dep)), ...cells));
     }
     $("#feed").replaceChildren(...(b.feed.length ? b.feed.map((f) => el("a", { href: f.url, target: "_blank", rel: "noopener" }, el("time", { text: ago(f.at) }), f.actor ? `${f.actor} · ${f.text}` : f.text)) : [el("div", { class: "idle", text: "Nothing yet." })]));
-    const focus = b.rows.find((r) => r.kind === "founder") || b.rows.find((r) => r.kind === "founder_test") || b.rows.find((r) => r.kind === "agent" || r.kind === "loop" || r.kind === "blocked");
+    const focus = b.rows.find((r) => r.kind === "founder") || b.rows.find((r) => r.kind === "founder_test" || r.kind === "preview_pending") || b.rows.find((r) => r.kind === "agent" || r.kind === "loop" || r.kind === "blocked");
     $("#focus").hidden = !focus;
-    if (focus) { $("#focusTitle").textContent = focus.title; const p = $("#focusStage"); p.className = `stagepill ${focus.kind}`; p.textContent = focus.kind === "founder" ? "Waiting for founder decision" : focus.kind === "founder_test" ? "Ready for founder test" : `${b.stages.find((s) => s.id === focus.stage)?.name || ""}: ${focus.who}`; }
+    if (focus) { $("#focusTitle").textContent = focus.title; const p = $("#focusStage"); p.className = `stagepill ${focus.kind}`; p.textContent = focus.kind === "founder" ? "Waiting for founder decision" : focus.kind === "founder_test" ? "Ready for founder test" : focus.kind === "preview_pending" ? "Founder-test PR exists; preview not verified" : `${b.stages.find((s) => s.id === focus.stage)?.name || ""}: ${focus.who}`; }
     setApp(b.app);
   }
 
