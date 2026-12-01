@@ -685,7 +685,7 @@
     preview_pending: "Founder-test PR — preview not verified",
     closed_unverified: "Closed — integration not verified",
     accepted: "Founder accepted — release not implied",
-    shipped: "Merged — verify target branch",
+    merged: "Merged into target — release not implied",
     blocked: "Blocked — inspect canonical evidence"
   };
 
