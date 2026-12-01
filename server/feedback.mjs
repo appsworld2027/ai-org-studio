@@ -1,7 +1,7 @@
 // Feedback & Correction Workflow — Studio ↔ AI Org integration
 // Pure logic + GitHub API calls for the founder review inbox and correction tracking
 
-import { ghJson, gh } from "./utils.mjs";
+import { ghJson } from "./utils.mjs";
 
 export const FEEDBACK_STATES = {
   DELIVERED: "delivered",           // ai:delivery label present
@@ -14,6 +14,7 @@ export const FEEDBACK_STATES = {
   SHIPPED: "shipped",                 // merged to main
   BLOCKED: "blocked",                 // ai:blocked label
   PREVIEW_PENDING: "preview_pending", // founder-test PR exists but no verified preview deployment
+  CLOSED_UNVERIFIED: "closed_unverified", // issue closed; merge/integration not established
 };
 
 function slugOf(title = "") {
@@ -102,7 +103,7 @@ export async function feedbackInbox(p) {
   const { issues, comments } = await getRepoData(p);
   const inbox = [];
 
-  for (const issue of issues.filter(item => item.state === "open")) {
+  for (const issue of issues.filter(item => item.state === "open" && !item.pull_request)) {
     const labels = issue.labels.map(l => l.name);
     const slug = slugOf(issue.title);
     const isPR = !!issue.pull_request;
@@ -137,7 +138,7 @@ export async function feedbackDeliveries(p) {
   const { issues, pulls, comments } = await getRepoData(p);
   const allDeliveries = [];
 
-  for (const issue of issues) {
+  for (const issue of issues.filter(item => !item.pull_request)) {
     const labels = issue.labels.map(l => l.name);
     const slug = slugOf(issue.title);
     const qa = getQASummary(comments, issue.number);
@@ -152,7 +153,7 @@ export async function feedbackDeliveries(p) {
       title: issue.title.replace(/\s*\[[a-z0-9-]+\]\s*$/, ""),
       slug,
       type: "issue",
-      state: issue.state === "closed" ? FEEDBACK_STATES.SHIPPED : founderFeedback ? FEEDBACK_STATES.FEEDBACK_GIVEN : FEEDBACK_STATES.DELIVERED,
+      state: issue.state === "closed" ? FEEDBACK_STATES.CLOSED_UNVERIFIED : founderFeedback ? FEEDBACK_STATES.FEEDBACK_GIVEN : FEEDBACK_STATES.DELIVERED,
       previewUrl: null,
       pullRequestUrl: null,
       qa,
@@ -216,7 +217,7 @@ export async function feedbackDeliveryDetail(p, number) {
     title: issue.title.replace(/\s*\[[a-z0-9-]+\]\s*$/, ""),
     slug,
     body: issue.body,
-    state: pr?.merged_at || (!pr && issue.state === "closed") ? FEEDBACK_STATES.SHIPPED :
+    state: pr?.merged_at ? FEEDBACK_STATES.SHIPPED : (!pr && issue.state === "closed") ? FEEDBACK_STATES.CLOSED_UNVERIFIED :
            labels.includes("ai:founder-test") ? previewUrl ? FEEDBACK_STATES.READY_FOR_TEST : FEEDBACK_STATES.PREVIEW_PENDING :
            labels.includes("ai:blocked") ? FEEDBACK_STATES.BLOCKED :
            feedbackComments.length ? FEEDBACK_STATES.FEEDBACK_GIVEN : FEEDBACK_STATES.DELIVERED,
@@ -238,46 +239,6 @@ export async function feedbackDeliveryDetail(p, number) {
     allComments: comments.map(c => ({ body: c.body, at: c.created_at, by: c.user?.login })),
     url: issue.html_url,
   };
-}
-
-export async function feedbackSubmit(p, { deliveryId, type, text, attachments = [] }) {
-  const R = `repos/${p.repo}`;
-
-  // Validate command type
-  if (!["approve", "changes", "discuss"].includes(type)) {
-    return { error: "Invalid feedback type. Use approve, changes, or discuss." };
-  }
-
-  // Post comment as founder (using gh CLI which uses founder's auth)
-  const command = `/${type} ${text || ""}`.trim();
-  try {
-    await gh(["issue", "comment", String(deliveryId), "--body", command, "--repo", p.repo]);
-  } catch (e) {
-    return { error: `Failed to post feedback: ${e.message}` };
-  }
-
-  // If changes/discuss, also trigger Maya to create ai:fix issue
-  if (["changes", "discuss"].includes(type)) {
-    // Get delivery details to extract slug
-    const delivery = await feedbackDeliveryDetail(p, deliveryId);
-    if (delivery.slug) {
-      // Create ai:fix issue via Maya (this would be done by the AI Org loop)
-      // For now, we return info for the founder to know what happens next
-      return {
-        ok: true,
-        message: "Feedback comment posted. Studio did not create or dispatch a correction task; wait for a canonical AI Org worker receipt before treating work as started.",
-        nextStep: "Correction task creation and worker activation are not verified by this Studio action.",
-        slug: delivery.slug
-      };
-    }
-  }
-
-  if (type === "approve") {
-    return { ok: true, message: "Founder approval comment posted. This does not merge or release the feature; designated-parent integration, independent checks and release authorization remain separate gates.",
-      nextStep: "Verify the exact candidate, parent-branch merge and authorized release evidence independently." };
-  }
-
-  return { ok: true };
 }
 
 export async function feedbackFixes(p) {
@@ -304,7 +265,7 @@ export async function feedbackFixes(p) {
     let state = FEEDBACK_STATES.FIX_IN_PROGRESS;
     if (labels.includes("ai:qa")) state = FEEDBACK_STATES.QA_IN_PROGRESS;
     else if (labels.includes("ai:review")) state = FEEDBACK_STATES.REVIEW_IN_PROGRESS;
-    else if (labels.includes("ai:founder-test")) state = FEEDBACK_STATES.READY_FOR_TEST;
+    else if (labels.includes("ai:founder-test")) state = FEEDBACK_STATES.PREVIEW_PENDING;
     else if (labels.includes("ai:blocked")) state = FEEDBACK_STATES.BLOCKED;
 
     fixes.push({
