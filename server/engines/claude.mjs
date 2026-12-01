@@ -1,4 +1,5 @@
 // Legacy Claude adapter retained for isolated fake E2E compatibility only; never launch a real subscription CLI.
+import { legacyEnginesEnabled } from "../legacy-engine-policy.mjs";
 // (`-p --input-format stream-json --output-format stream-json`, the same channel the VS Code extension and Zed use).
 // It runs with the user's own Claude login (personal use; see docs/COMPLIANCE.md). The Studio never reads or stores tokens.
 // Emits Studio chat events: text, activity, tool cards, approval and question requests, usage, done.
@@ -110,7 +111,8 @@ export function controlResponse(requestId, req, answer) {
   return { type: "control_response", response: { subtype: "success", request_id: requestId, response: answer ? { behavior: "allow", updatedInput: req.input } : { behavior: "deny", message: "The user chose not to allow this. Ask what they want instead, or continue without it." } } };
 }
 
-export function startClaude({ bin = "claude", cwd, env, model, effort, resume, rules, mode = "ask", mcpConfig, extraDirs = [], emit, onExit }) {
+export function startClaude({ bin, cwd, env, model, effort, resume, rules, mode = "ask", mcpConfig, extraDirs = [], emit, onExit }) {
+  if (!legacyEnginesEnabled(process.env)) throw new Error("Legacy Claude adapter is disabled outside isolated fake E2E tests.");
   const p = spawn(bin, claudeArgs({ model, effort, resume, rules, mode, mcpConfig, extraDirs }), { cwd, env: { ...env, DISABLE_AUTOUPDATER: "1" }, stdio: ["pipe", "pipe", "pipe"] });
   const state = { tools: {}, pendingReq: {}, sessionId: null, stderr: "" };
   let buf = "";
