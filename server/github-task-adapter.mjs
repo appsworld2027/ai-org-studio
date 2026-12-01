@@ -72,16 +72,17 @@ export function createGithubTaskAdapter({ run = runGh, allowedRepositories = [],
     return issue;
   }
 
-  function confirmedTask(issue) {
-    if (!Number.isInteger(issue?.number) || issue.number <= 0 || typeof issue.html_url !== "string") {
-      throw new Error("GitHub did not confirm issue creation");
+  function confirmedTask(issue, repository) {
+    if (!Number.isInteger(issue?.number) || issue.number <= 0 || typeof issue.html_url !== "string" ||
+        issue.html_url.toLowerCase() !== `https://github.com/${repository.toLowerCase()}/issues/${issue.number}`) {
+      throw new Error("GitHub did not confirm issue creation in the exact repository");
     }
     return { number: issue.number, state: issue.state, url: issue.html_url };
   }
 
   async function findTask(input) {
     const issue = await findTaskRaw(input);
-    return issue ? confirmedTask(issue) : null;
+    return issue ? confirmedTask(issue, repository) : null;
   }
 
   async function ensureTask({ repository, requestId, title, body, labels = [] } = {}) {
@@ -90,7 +91,8 @@ export function createGithubTaskAdapter({ run = runGh, allowedRepositories = [],
     if (typeof title !== "string" || !title.trim() || title.length > 200 ||
         typeof body !== "string" || !body.trim() || body.length > 30000 ||
         !Array.isArray(labels) || !labels.length ||
-        !labels.every((label) => /^ai:[a-z-]+$/.test(label))) {
+        !labels.every((label) => /^ai:[a-z-]+$/.test(label) || label === "engine:free") ||
+        new Set(labels).size !== labels.length || labels.filter(label => /^ai:[a-z-]+$/.test(label)).length !== 1) {
       throw new Error("Invalid GitHub task payload");
     }
 
@@ -112,9 +114,13 @@ export function createGithubTaskAdapter({ run = runGh, allowedRepositories = [],
       if (issue.state !== "closed" && !issue.labels.some(label => /^ai:[a-z-]+$/.test(typeof label === "string" ? label : label?.name || ""))) {
         throw new Error("GitHub task exists but has no confirmed AI Org stage label; reconcile before retrying");
       }
+      if (issue.state !== "closed" && labels.includes("engine:free")) {
+        const engines = issue.labels.map(label => typeof label === "string" ? label : label?.name || "").filter(label => label.startsWith("engine:"));
+        if (engines.length !== 1 || engines[0] !== "engine:free") throw new Error("GitHub task has no unique confirmed free engine label; reconcile before retrying");
+      }
       // Persist the fence even when recovering a pre-existing task.
       claimDispatch(claimDir, repository, requestId, fingerprint);
-      return confirmedTask(issue);
+      return confirmedTask(issue, repository);
     };
     const submit = async () => {
       if (typeof claimDir !== "string" || !claimDir) throw new Error("Durable dispatch fence unavailable");
@@ -137,7 +143,8 @@ export function createGithubTaskAdapter({ run = runGh, allowedRepositories = [],
         const issue = await run(args);
         const names = Array.isArray(issue?.labels) ? issue.labels.map(label => typeof label === "string" ? label : label?.name) : [];
         if (!labels.every(label => names.includes(label))) throw new Error("GitHub did not confirm requested AI Org stage labels");
-        return confirmedTask(issue);
+        if (labels.includes("engine:free") && (names.filter(label => String(label).startsWith("engine:")).length !== 1 || !names.includes("engine:free"))) throw new Error("GitHub did not confirm one free engine label");
+        return confirmedTask(issue, repository);
       } catch {
         // POST can create an issue even when the response is lost. Reconcile using
         // the canonical request marker, never issue a second POST here.

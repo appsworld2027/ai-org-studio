@@ -24,7 +24,7 @@ export async function handleFounderInbox(req, res, inbox, options = {}) {
         ? "Repository privacy could not be verified; dispatch is paused."
         : "Founder requests are saved locally; AI Org dispatch is not connected.")),
       message: enabled
-        ? "Founder requests are dispatched to the canonical AI Org worker."
+        ? "Founder requests create a canonical AI Org issue; actual worker execution must be verified separately."
         : (gate?.reason || "Founder requests are saved locally; AI Org dispatch is not connected.")
     });
   }
@@ -111,6 +111,7 @@ export async function handleFounderInbox(req, res, inbox, options = {}) {
       provider: result.provider || "groq",
       model: result.model || "selected by AI Org router",
       executionVerified: false,
+      workerDispatchStatus: result.workerDispatchStatus || "issue-created-awaiting-worker",
       dispatchedAt: new Date().toISOString(),
       dispatchError: ""
     });
@@ -118,7 +119,7 @@ export async function handleFounderInbox(req, res, inbox, options = {}) {
     return respond(201, {
       task: submitted,
       executionEnabled: true,
-      message: `Submitted to the canonical AI Org worker: ${product.name} issue #${result.taskNumber}.`
+      message: `Created ${product.name} issue #${result.taskNumber}; worker execution is not yet verified.`
     });
   } catch (error) {
     const known = [

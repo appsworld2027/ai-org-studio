@@ -90,7 +90,7 @@ export function createFounderInbox(dir) {
       const allowed = new Set([
         "status", "githubIssueNumber", "githubIssueUrl", "assignedRole",
         "engine", "provider", "model", "dispatchError", "dispatchedAt",
-        "executionVerified"
+        "executionVerified", "workerDispatchStatus"
       ]);
       const safePatch = Object.fromEntries(
         Object.entries(patch).filter(([key]) => allowed.has(key))

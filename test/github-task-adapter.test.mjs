@@ -259,3 +259,19 @@ test("independent OS processes can claim a shared request exactly once", async (
   assert.equal(results.filter(x=>x.stdout.trim()==="won").length,1);
   assert.equal(claimDispatch(dir,"example/demo","request_123",fp),false);
 });
+
+test("requires the canonical free label on recovery and rejects mismatched issue repositories", async () => {
+  const req={...request(),labels:["ai:discovery","engine:free"]};
+  const issue={number:44,state:"open",html_url:url,title:req.title,body:req.body,labels:[{name:"ai:discovery"},{name:"engine:free"}]};
+  const run=async()=>[[issue]];
+  const adapter=createGithubTaskAdapter({allowedRepositories:[PARENT_REPO],run});
+  assert.equal((await adapter.ensureTask(req)).number,44);
+  issue.labels=[{name:"ai:discovery"},{name:"engine:paid"}];
+  await assert.rejects(adapter.ensureTask(req),/unique confirmed free engine/);
+  issue.labels=[{name:"ai:discovery"},{name:"engine:free"},{name:"engine:other"}];
+  await assert.rejects(adapter.ensureTask(req),/unique confirmed free engine/);
+  issue.labels=[{name:"ai:discovery"},{name:"engine:free"}];
+  issue.html_url="https://github.com/appsworld2027/other/issues/44";
+  await assert.rejects(adapter.ensureTask(req),/exact repository/);
+  await assert.rejects(adapter.ensureTask({...req,labels:["ai:discovery","engine:paid"]}),/Invalid GitHub task payload/);
+});
