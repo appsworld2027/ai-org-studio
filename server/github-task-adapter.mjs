@@ -82,7 +82,7 @@ export function createGithubTaskAdapter({ run = runGh, allowedRepositories = [],
 
   async function findTask(input) {
     const issue = await findTaskRaw(input);
-    return issue ? confirmedTask(issue, repository) : null;
+    return issue ? confirmedTask(issue, input.repository) : null;
   }
 
   async function ensureTask({ repository, requestId, title, body, labels = [] } = {}) {
