@@ -1,101 +1,78 @@
 # AI Org Studio
 
-> **AppsWorld AI Org programme restriction:** Use ChatGPT Chat and authorized GitHub/Chrome Browser Integration/BrowserPair integrations only. Do not use Codex or ChatGPT Work. The legacy interactive engine adapters may remain in this repository, but they are not an approved execution path for this programme. AI Org agents use only free routes admitted by the canonical AI Org policy; Studio-local model choices cannot override that policy.
+AI Org Studio is an **optional founder-facing control room** for the canonical AppsWorld AI Org product-development system. It shows product previews, work status, decisions, quality evidence, resource usage and Garage continuity. It is not a second agent orchestrator.
 
-A chat-first product studio for founders and AI PMs. You describe what you want; AI does the product, design, engineering and testing work; you approve the plan and test the result. There is no code editor; there doesn't need to be one.
+> **Programme rules:** use ChatGPT Chat and authorized GitHub/Chrome Browser Integration/BrowserPair integrations only. Do not use Codex or ChatGPT Work. AI Org agents use only free routes admitted by the canonical AI Org policy. Studio-local model choices cannot override the canonical worker route.
 
-- **Left: talk to the AI.** For AppsWorld AI Org programme work, use the ChatGPT conversation and authorized integrations. The Studio's legacy interactive Claude Code/Codex adapters are not part of the approved programme workflow; do not select Codex or use ChatGPT Work. **Other models** is a separate local chat using eligible free models; it does not control the unattended AI Org worker route.
-- **Right: see the product.**
-  - **Real app**: its live link, for example on Vercel. It switches automatically to a feature's preview when that feature is ready to test.
-  - **Prototype**: the HTML mockups in the repo, used until a real app exists.
-  - **Agents**: which AI agent is working on which feature, at which stage, live from GitHub.
-- **Any product.** Add any GitHub repository with *Add product* and switch between them at the top.
-- **Legacy interactive engines:** Claude Code/Codex adapters remain in the source for compatibility, but they are not approved for AppsWorld AI Org programme work. Do not use Codex or ChatGPT Work. The canonical unattended AI Org worker is governed by the free-only AI Org policy. Engineers can still open "Terminal view" where authorized.
-- **Pick the brain.** In authorized local-chat workflows, choose an eligible free model under the text box (Other models). Local selections never change the canonical AI Org agent route. Decisions come as clickable cards with one Recommended option.
-- **Team.** Agents → Team shows local model recommendations and advisory availability. The GitHub Actions workers follow the authoritative AI Org autonomy policy, not Studio overrides. Local selections do not change a worker's assigned model, provider credentials or qualification status.
+## What Studio does
 
-It runs on your own free cloud machine, and only you can open it: the link carries a private key, and the machine's own sign-in protects it too.
+- **Product:** add a GitHub repository for local inspection, prototype viewing and a product workspace.
+- **Real app / Prototype:** open a configured app URL or HTML prototype. A PR page is not a product preview; founder testing requires a successful Preview deployment for the exact candidate.
+- **Agents:** read the GitHub-derived work board, role roster, workflow evidence, quality results, resource records and qualification status.
+- **Founder Inbox:** capture a task and submit it only when the canonical worker route and product are authorized. Issue creation is not proof that an agent started.
+- **Feedback:** currently read/display-only. Feedback writes remain paused until Studio can create and observe a canonical correction task.
+- **Garage:** inspect product-scoped continuity notes in the configured private Garage repository.
+- **Other models:** a separate, user-invoked local helper using allowed free models. It is not a canonical AI Org agent and cannot change worker eligibility or routing.
+
+## Product-agnostic boundary
+
+Any GitHub repository may be added for local inspection. Canonical AI Org dispatch is more restricted: the repository must be allowlisted, authorized and satisfy the canonical worker's privacy and provider-eligibility gates. The current Parent Plus public repository does not satisfy the private-repository dispatch gate. Do not weaken the gate to make dispatch available.
+
+## Legacy engine adapters
+
+Claude Code and Codex subscription-backed adapters are disabled in every normal Studio runtime. Their fake binaries exist only for isolated browser-test compatibility. The E2E harness always uses fake executables; it has no opt-in path to run real subscription CLIs. Do not enable `STUDIO_TEST_MODE` outside isolated tests.
 
 ## Run it
 
-**Google Cloud Shell** (free, about 50 h a week):
+**Google Cloud Shell**
 ```bash
 git clone https://github.com/appsworld2027/ai-org-studio.git ~/ai-org-studio
 bash ~/ai-org-studio/bin/studio.sh
 ```
-Ctrl+click the printed link.
 
-**GitHub Codespaces** (free, 60 h a month on 2 cores):
-On the repository page, choose **Code → Codespaces → Create codespace**. The Studio installs and starts by itself. The printed link (also listed in the Ports tab, port 8484) opens it. The port stays private to your GitHub account.
+**GitHub Codespaces:** choose **Code → Codespaces → Create codespace**. The repository's devcontainer installs and starts Studio.
 
-**Any Linux machine with Node 18+, git and the GitHub CLI:** the same two commands as Cloud Shell. Open the link through an SSH tunnel: `ssh -L 8484:localhost:8484 <machine>`.
+**Linux:** Node 18+, git and GitHub CLI are required. Sign in with `gh auth login` for repository access.
 
-You need the GitHub CLI signed in (`gh auth login`) for *Add product* and the Agents tab.
-
+Useful commands:
 ```bash
-bash ~/ai-org-studio/bin/studio.sh link     # print the link again
-bash ~/ai-org-studio/bin/studio.sh restart  # after an update
+bash ~/ai-org-studio/bin/studio.sh link
+bash ~/ai-org-studio/bin/studio.sh restart
 bash ~/ai-org-studio/bin/studio.sh stop
-bash ~/ai-org-studio/bin/studio.sh web      # start a new web link (any browser, any phone)
+bash ~/ai-org-studio/bin/studio.sh web
 ```
 
-### Web link and always-on
+## Access and always-on behavior
 
-`studio.sh` also starts a free Cloudflare tunnel and prints a **web link** (`https://…trycloudflare.com/?k=…`) that opens from any laptop or phone. The Studio can reconnect its local chat view after a browser connection drops. This does not prove that an AI Org worker is running; unattended work must be verified from canonical worker receipts.
+Studio runs on the host machine and stores its state locally. The Cloudflare Quick Tunnel link contains a bearer key. **Anyone who obtains both the link and key may be able to use the Studio with the host's permissions. Do not share it.** The tunnel is not a user identity or multi-founder authentication system.
 
-Limits on Cloud Shell: the machine sleeps after ~40 minutes without you in the Cloud Shell tab, and every session ends after 12 hours; then the Studio and the link stop until you open Cloud Shell again. Chats, memory (Garage) and connected apps are kept.
-
-**Always-on (recommended for daily use):** run the Studio on a small always-on Linux machine (e.g. a Google Compute Engine e2-small, about US$13–15 a month; or any VPS). Same two commands. For a fixed address, use a named Cloudflare tunnel with your own domain instead of the quick tunnel.
-
-**Why not Vercel:** Vercel runs short-lived functions (connections end after 5–30 minutes, no lasting disk), which cannot keep long-lived local terminal sessions, logins and product folders alive. Vercel stays the place where the *products* are deployed and tested.
+Cloud Shell sleeps and sessions expire; Studio and the tunnel stop with the machine. For daily always-on use, run on an authorized always-on Linux host. Vercel is for deploying the products being tested, not for hosting this long-lived Studio process.
 
 ## How it works
 
-Browser → Studio page → Studio server (Node, on your machine). Then, depending on what you picked:
+Browser → local Studio server → product workspace and GitHub read APIs. Canonical worker execution remains in AI Org's protected GitHub Actions control plane.
 
-- **Legacy interactive engines:** `bin/engine.sh` and `server/engines/` contain Claude Code/Codex adapters. They are not approved for AppsWorld AI Org programme execution; do not use Codex or ChatGPT Work.
-- **Other models:** `server/agent.mjs` runs a tool-using loop against the model's OpenAI-compatible API, with your key. Its tools are: list, read and search files (no approval needed); write, edit and run commands (asks first). It is locked to the product's folder.
-- **Agents tab:** `gh api` with your GitHub login, turned into the board by `server/status.mjs`.
+- `server/status.mjs`: GitHub-derived work board.
+- `server/founder-inbox.mjs` and `server/task-dispatch.mjs`: durable idempotent task intake and guarded canonical submission.
+- `server/worker-policy.mjs`: current canonical worker eligibility view; unknown eligibility holds dispatch.
+- `server/feedback.mjs`: delivery, preview and reported QA/review evidence.
+- `server/agent.mjs`: separate local helper with provider allowlists and user confirmation for writes/commands by default.
+- `server/garage.mjs`: private Garage read/sync controls.
 
-Every AI gets the same working rules (`studio-rules.md`) plus the product's own `AGENTS.md` / `CLAUDE.md`. Those rules are: plain language, options with one Recommended choice, build-test-show without stopping halfway, and merge completed work into its recorded immediate parent after required checks without bypassing protected-main controls.
+The local helper is not an OS sandbox. Auto mode can run commands without per-action confirmation; use a trusted workspace and synthetic data. Do not provide customer/child data, production credentials or secrets to model providers.
 
-Your data stays in `~/.ai-org-studio` and is never put in the repo:
+## Local data
 
-- `products.json`: your products;
-- `keys.json`: your model keys, readable by you only;
-- `chats/`: your conversations;
-- `key`: the Studio's private key.
+Data is stored under `~/.ai-org-studio` and is not committed to this repository: product registry, model/connector keys, chat records and the Studio bearer key. Product workspaces live under `~/studio-products/` by default. Keep filesystem permissions restrictive.
 
-Product copies live in `~/studio-products/`.
+## Checks and evidence
 
-## Files
+CI runs Node unit tests, shell syntax checks and Playwright browser journeys against isolated stand-ins. It does not prove live provider billing, real AI Org worker execution, multi-founder synchronization or production readiness. Read the latest workflow run and exact job logs before making those claims.
 
-| Path | What it is |
-|---|---|
-| `server/server.mjs` | Web server: private-key check, products, terminals, chat, GitHub reads |
-| `server/agent.mjs` | The Other-models agent: tools, approval rules, streaming loop |
-| `server/providers.mjs` | Supported model providers |
-| `server/store.mjs` | Products, keys and chats in `~/.ai-org-studio` |
-| `server/platform.mjs` | Cloud Shell / Codespaces / other: the right link |
-| `server/team.mjs` | Agent → model matching from each agent's job |
-| `server/uploads.mjs` | Attachments for the chat |
-| `server/engines/` | Legacy Claude Code/Codex interactive adapters; not approved for AppsWorld AI Org programme execution |
-| `server/engine-chats.mjs` | One running program per conversation, saved transcripts |
-| `public/echat.js` | Legacy interactive-engine chat view; not approved for AppsWorld AI Org programme use |
-| `server/status.mjs` | Agents board logic |
-| `public/` | The page |
-| `bin/engine.sh` | Legacy interactive-engine launcher; not approved for AppsWorld AI Org programme execution |
-| `bin/studio.sh` | Start, stop, restart, link |
-| `.devcontainer/` | GitHub Codespaces setup |
-| `test/`, `e2e/` | Unit tests (`npm test`) and the full browser test (`node e2e/studio.e2e.mjs`) |
+## Core policies
 
-## Checks
-
-CI runs the Node unit suite, shell syntax checks and full Playwright browser journeys against isolated stand-in engines. It does not install subscription CLIs, require account sign-in or call paid inference APIs.
-
-## Free-model-only agent policy
-The Studio's model API agent blocks OpenAI API, Anthropic API and custom paid servers permanently. OpenRouter is limited to `:free` models, and Groq is restricted to the explicit free-tier model allowlist in `server/billing.mjs`. No environment variable can enable paid API providers.
-
-The unattended AI Org worker uses only the exact free routes admitted by the canonical AI Org autonomy policy, after a current provider-enforced zero-charge eligibility and adapter-qualification receipt is verified. Missing, expired or unknown eligibility must pause dispatch. Keep the Groq account on its free tier; the application cannot control account upgrades or provider billing settings.
-
-The legacy interactive engine tabs are separate from unattended AI Org agents. They are not approved for this programme; do not use Codex or ChatGPT Work. The AI Org worker route is controlled only by the canonical free-only policy and verified eligibility.
+- Free-only model routes; no paid fallback or subscription-backed inference.
+- Canonical AI Org policy controls unattended workers; local Studio preferences are advisory.
+- Exact-candidate receipts are required for QA, review, integration and founder preview.
+- Zero Unmerged Branch Policy applies: merge into the recorded immediate parent and verify the remote parent.
+- Broad security remediation remains tracked debt; immediate privacy, eligibility, access and release gates remain mandatory.
