@@ -750,7 +750,11 @@ if (req.method === "GET") {
     }
     if ((m = path.match(/^\/api\/products\/([a-z0-9-]+)\/chats\/([a-z0-9-]+)$/))) {
       const p = store.products.get(m[1]); if (!p) return json(res, 404, { error: "No such product" });
-      if (req.method === "GET") { const c = store.chats.get(p.id, m[2]); return c ? json(res, 200, c) : json(res, 404, { error: "Chat not found" }); }
+      if (req.method === "GET") {
+        const c = store.chats.get(p.id, m[2]);
+        if (!c || (!LEGACY_ENGINES_ENABLED && ["claude", "codex"].includes(c.engine))) return json(res, 404, { error: "Chat not found" });
+        return json(res, 200, c);
+      }
       if (req.method === "DELETE") { store.chats.remove(p.id, m[2]); return json(res, 200, { ok: true }); }
       if (req.method === "PATCH") {
         const b = await readBody(req, 4096), c = store.chats.get(p.id, m[2]); if (!c) return json(res, 404, { error: "Chat not found" });
