@@ -683,6 +683,7 @@
     review_in_progress: "Review stage assigned — verdict unverified",
     ready_for_test: "Verified preview available",
     preview_pending: "Founder-test PR — preview not verified",
+    closed_unverified: "Closed — integration not verified",
     accepted: "Founder accepted — release not implied",
     shipped: "Merged — verify target branch",
     blocked: "Blocked — inspect canonical evidence"
@@ -869,7 +870,7 @@
       content.append(header);
 
       // Feedback actions stay unavailable until the canonical correction-task path is implemented and verified.
-      if (type !== "fix" && [FEEDBACK_STATES.delivered, FEEDBACK_STATES.feedback_given].includes(detail.state)) {
+      if (type !== "fix" && detail.feedbackActionsEnabled !== true) {
         content.append(el("div", { class: "idle", text: detail.feedbackActionReason || "Feedback submission is paused until canonical AI Org correction dispatch is verified." }));
       }
 
