@@ -11,7 +11,7 @@ export const FEEDBACK_STATES = {
   REVIEW_IN_PROGRESS: "review_in_progress", // ai:review label, Rex reviewing
   READY_FOR_TEST: "ready_for_test",   // ai:founder-test PR open, preview available
   ACCEPTED: "accepted",               // founder posted /approve
-  SHIPPED: "shipped",                 // merged to main
+  MERGED: "merged",                   // PR merged into its target; release is separate
   BLOCKED: "blocked",                 // ai:blocked label
   PREVIEW_PENDING: "preview_pending", // founder-test PR exists but no verified preview deployment
   CLOSED_UNVERIFIED: "closed_unverified", // issue closed; merge/integration not established
@@ -53,7 +53,7 @@ export async function findPreviewUrl(repo, pr, getJson = ghJson) {
   try {
     const deployments = await getJson(`repos/${repo}/deployments?sha=${encodeURIComponent(sha)}&per_page=10`);
     for (const deployment of Array.isArray(deployments) ? deployments.slice(0, 10) : []) {
-      if (!/preview/i.test(String(deployment.environment || "")) || !Number.isSafeInteger(deployment.id)) continue;
+      if (!/preview/i.test(String(deployment.environment || "")) || deployment.sha !== sha || !Number.isSafeInteger(deployment.id)) continue;
       const statuses = await getJson(`repos/${repo}/deployments/${deployment.id}/statuses?per_page=10`);
       const success = (Array.isArray(statuses) ? statuses : []).find(status =>
         status.state === "success" && safeHttps(status.environment_url)
@@ -178,7 +178,7 @@ export async function feedbackDeliveries(p) {
       title: pr.title.replace(/\s*\[[a-z0-9-]+\]\s*$/, ""),
       slug,
       type: "pr",
-      state: pr.merged_at ? FEEDBACK_STATES.SHIPPED : previewUrl ? FEEDBACK_STATES.READY_FOR_TEST : FEEDBACK_STATES.PREVIEW_PENDING,
+      state: pr.merged_at ? FEEDBACK_STATES.MERGED : previewUrl ? FEEDBACK_STATES.READY_FOR_TEST : FEEDBACK_STATES.PREVIEW_PENDING,
       previewUrl,
       pullRequestUrl: pr.html_url,
       qa,
@@ -308,7 +308,7 @@ export async function feedbackFixDetail(p, number) {
   let state = FEEDBACK_STATES.FIX_IN_PROGRESS;
   if (labels.includes("ai:qa")) state = FEEDBACK_STATES.QA_IN_PROGRESS;
   else if (labels.includes("ai:review")) state = FEEDBACK_STATES.REVIEW_IN_PROGRESS;
-  else if (labels.includes("ai:founder-test")) state = FEEDBACK_STATES.READY_FOR_TEST;
+  else if (labels.includes("ai:founder-test")) state = FEEDBACK_STATES.PREVIEW_PENDING;
   else if (labels.includes("ai:blocked")) state = FEEDBACK_STATES.BLOCKED;
 
   return {
