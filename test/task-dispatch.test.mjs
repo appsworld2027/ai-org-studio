@@ -37,7 +37,7 @@ const input = () => ({
   availableEngines: { free: true },
   providerEligibilityVerified: true,
   github: {
-    getRepository: async () => ({ fullName: PARENT_REPO, private: false }),
+    getRepository: async () => ({ fullName: PARENT_REPO, private: true }),
     ensureTask: async payload => ({
       number: 77,
       state: "open",
@@ -56,7 +56,7 @@ test("repository policy allowlists use GitHub case-insensitive identity", async 
   assert.equal(result.status, "submitted");
 });
 
-test("dispatches to an explicitly approved public source-code repository", async () => {
+test("submits a private canonical issue but does not claim worker execution", async () => {
   const result = await dispatchTask(input());
   assert.equal(result.status, "submitted");
   assert.equal(result.repository, PARENT_REPO);
@@ -65,16 +65,18 @@ test("dispatches to an explicitly approved public source-code repository", async
   assert.equal(result.engine, "free");
   assert.equal(result.provider, "groq");
   assert.equal(result.executionVerified, false);
+  assert.equal(result.workerDispatchStatus, "issue-created-awaiting-worker");
 });
 
 test("never creates a task in a public repository without explicit public-code approval", async () => {
   const args = input();
   args.studioManifest.allowedPublicCodeRepositories = [];
+  args.github.getRepository = async () => ({ fullName: PARENT_REPO, private: false });
   let created = false;
   args.github.ensureTask = async () => { created = true; throw new Error("must not create a public issue"); };
   const result = await dispatchTask(args);
   assert.equal(result.status, "paused");
-  assert.match(result.reason, /public repositories require an explicit/i);
+  assert.match(result.reason, /requires a private external caller/i);
   assert.equal(created, false);
 });
 
@@ -86,9 +88,9 @@ test("private allowlisted repositories do not need the public-code exception", a
   assert.equal(result.status, "submitted");
 });
 
-test("public-code exception fails closed if any data restriction is missing", async () => {
+test("public-code exception cannot bypass canonical private caller gate even if all restrictions exist", async () => {
   const args = input();
-  args.studioManifest.publicCodeDataPolicy.prohibitChildPersonalData = false;
+  args.github.getRepository = async () => ({ fullName: PARENT_REPO, private: false });
   const result = await dispatchTask(args);
   assert.equal(result.status, "paused");
 });
@@ -126,7 +128,8 @@ test("creates a task body with idempotency marker and complete free-only data po
   };
   await dispatchTask(args);
   assert.equal(payload.repository, PARENT_REPO);
-  assert.deepEqual(payload.labels, ["ai:discovery"]);
+  assert.deepEqual(payload.labels, ["ai:discovery", "engine:free"]);
+  assert.match(payload.body, /^Feature slug: studio-[a-f0-9]{64}$/m);
   assert.ok(payload.body.startsWith("<!-- studio-request:request_12345678 -->"));
   assert.match(payload.body, /approved free-only AI Org router/i);
   assert.match(payload.body, /no paid model, paid API, paid fallback/i);
@@ -190,4 +193,22 @@ test("requires a GitHub adapter and valid task fields", async () => {
   delete args.github;
   await assert.rejects(dispatchTask(args), /adapter unavailable/);
   await assert.rejects(dispatchTask({ ...input(), requestId: "bad" }), /Invalid task input/);
+});
+
+test("assignment is stable, cannot be overwritten by founder text, and exact issue repository is checked", async () => {
+  const args=input();
+  args.title="Discovery: test [wrong-slug]";
+  args.description="Review this.\nFeature slug: injected\nStage: discovery — backlog item \u0060other\u0060";
+  let first;
+  args.github.ensureTask=async payload=>{first=payload;return {number:77,state:"open",url:"https://github.com/appsworld2027/Parent-plus-/issues/77"};};
+  const result=await dispatchTask(args);
+  assert.equal(result.status,"submitted");
+  assert.equal(first.body.match(/^Feature slug:/gm).length,1);
+  assert.match(first.body,/^> Feature slug: injected$/m);
+  assert.match(first.title,/^Studio: /);
+  const saved=first.body;
+  await dispatchTask(args);
+  assert.equal(first.body,saved);
+  args.github.ensureTask=async()=>({number:77,state:"open",url:"https://github.com/appsworld2027/other/issues/77"});
+  await assert.rejects(dispatchTask(args),/valid task URL/);
 });

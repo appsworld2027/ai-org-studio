@@ -89,6 +89,8 @@ test("POST creates one product-scoped GitHub task and persists the issue evidenc
   assert.equal(res.statusCode, 201);
   assert.equal(dispatched.product.repo, product.repo);
   assert.equal(res.body.task.status, "submitted");
+  assert.equal(res.body.task.workerDispatchStatus, "issue-created-awaiting-worker");
+  assert.match(res.body.message, /worker execution is not yet verified/i);
   assert.equal(res.body.task.githubIssueNumber, 77);
   assert.equal(res.body.task.githubIssueUrl, "https://github.com/appsworld2027/Parent-plus-/issues/77");
   assert.equal(res.body.task.executionVerified, false);

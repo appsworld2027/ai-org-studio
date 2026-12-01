@@ -526,12 +526,14 @@ try {
       await inbox.getByLabel("Task title").fill("E2E founder request");
       await inbox.getByLabel("Requested outcome").fill("Review the registration journey and report its top three edge cases.");
       await inbox.getByRole("button", { name: "Send to AI Org" }).click();
-      await page.waitForFunction(() => document.querySelector("#founder-inbox-dialog")?.innerText.includes("Submitted to the canonical AI Org worker"), null, { timeout: 12000 });
+      await page.waitForFunction(() => document.querySelector("#founder-inbox-dialog")?.innerText.includes("worker execution is not yet verified"), null, { timeout: 12000 });
       assert(await inbox.getByText("Open AI Org issue #500").isVisible(), "GitHub issue link displayed");
       assert(submittedPayload?.requestId, "the browser submitted a stable idempotency key");
       const firstIssues = JSON.parse(readFileSync(join(home, "fake-dispatched-issues.json"), "utf8"));
       assert(firstIssues.length === 1, "one GitHub issue created");
       assert(firstIssues[0].labels.some(label => label.name === "ai:discovery"), "AI discovery stage label applied");
+      assert(firstIssues[0].labels.some(label => label.name === "engine:free"), "canonical free-only engine label applied");
+      assert(/^Feature slug: studio-[a-f0-9]{64}$/m.test(firstIssues[0].body), "worker has stable feature assignment");
       assert(firstIssues[0].body.toLowerCase().includes("approved free-only ai org router") && firstIssues[0].body.toLowerCase().includes("no paid model, paid api, paid fallback"), "free-only execution constraints persisted");
       const replay = await page.evaluate(async payload => {
         const response = await fetch("/api/founder-inbox", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });

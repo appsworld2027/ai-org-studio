@@ -1,25 +1,14 @@
 import { authorizeExecution } from "./execution-policy.mjs";
+import { createHash } from "node:crypto";
 
 const validRequestId = (value) =>
   typeof value === "string" && /^[a-zA-Z0-9_-]{8,100}$/.test(value);
 const validRepository = (value) =>
   typeof value === "string" && /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(value);
 
-const PUBLIC_CODE_SCOPE = "public-source-code-and-synthetic-test-data-only";
-
 function allowlistedRepository(repositories, repository) {
   return Array.isArray(repositories) &&
     repositories.some((item) => typeof item === "string" && item.toLowerCase() === String(repository || "").toLowerCase());
-}
-
-function approvedPublicCodeRepository(studioManifest, repository) {
-  const policy = studioManifest?.publicCodeDataPolicy;
-  return allowlistedRepository(studioManifest?.allowedPublicCodeRepositories, repository) &&
-    policy?.scope === PUBLIC_CODE_SCOPE &&
-    policy.prohibitSecrets === true &&
-    policy.prohibitProductionCredentials === true &&
-    policy.prohibitCustomerPersonalData === true &&
-    policy.prohibitChildPersonalData === true;
 }
 
 export async function dispatchTask({
@@ -93,20 +82,25 @@ export async function dispatchTask({
     };
   }
 
-  const publicCodeApproved = repositoryInfo.private === false &&
-    approvedPublicCodeRepository(studioManifest, repository);
-  if (repositoryInfo.private !== true && !publicCodeApproved) {
-    return {
-      status: "paused",
-      reason: "Public repositories require an explicit public-source-code and synthetic-data-only approval."
-    };
+  // The canonical worker explicitly admits only private external callers.
+  // Public-source scope governs data classification, not caller authorization.
+  if (repositoryInfo.private !== true) {
+    return { status: "paused", reason: "The canonical worker requires a private external caller repository; public-code approval cannot override it." };
   }
+
+  const slug = "studio-" + createHash("sha256").update(requestId).digest("hex");
+  // Keep user content out of the machine-readable assignment line. A quoted
+  // Founder instruction cannot inject a conflicting Feature slug or legacy stage.
+  const instruction = description.trim().split(/\r?\n/).map(line => "> " + line).join("\n");
+  const taskTitle = /^Discovery:.* \[[a-z0-9]+(?:-[a-z0-9]+)*\]$/.test(title.trim()) ?
+    ("Studio: " + title.trim()).slice(0, 200) : title.trim();
 
   const body = [
     `<!-- studio-request:${requestId} -->`,
+    `Feature slug: ${slug}`,
     `## Product: ${productName}`,
     "## Founder instruction",
-    description.trim(),
+    instruction,
     "",
     "## Execution constraints",
     "- Approved free-only AI Org router; every model must be on a verified zero-cost allowlist.",
@@ -122,12 +116,12 @@ export async function dispatchTask({
   const task = await github.ensureTask({
     repository,
     requestId,
-    title: title.trim(),
+    title: taskTitle,
     body,
-    labels: ["ai:discovery"]
+    labels: ["ai:discovery", "engine:free"]
   });
 
-  if (!Number.isInteger(task?.number) || task.number <= 0 || !/^https:\/\/github\.com\//.test(task?.url || "")) {
+  if (!Number.isInteger(task?.number) || task.number <= 0 || typeof task?.url !== "string" || task.url.toLowerCase() !== `https://github.com/${repository.toLowerCase()}/issues/${task.number}`) {
     throw new Error("GitHub did not confirm a valid task URL and issue number");
   }
 
@@ -142,6 +136,7 @@ export async function dispatchTask({
     engine: "free",
     provider: studioManifest.executionPolicy.provider || "selected by the canonical AI Org router",
     model: "selected by the canonical AI Org router",
+    workerDispatchStatus: "issue-created-awaiting-worker",
     executionVerified: false
   };
 }
