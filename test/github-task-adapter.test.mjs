@@ -275,3 +275,12 @@ test("requires the canonical free label on recovery and rejects mismatched issue
   await assert.rejects(adapter.ensureTask(req),/exact repository/);
   await assert.rejects(adapter.ensureTask({...req,labels:["ai:discovery","engine:paid"]}),/Invalid GitHub task payload/);
 });
+
+test("findTask recovers an existing issue from the exact requested repository",async()=>{
+  const req=request();
+  const issue={number:44,state:"open",html_url:url,body:req.body};
+  const adapter=createGithubTaskAdapter({allowedRepositories:[PARENT_REPO],run:async()=>[[issue]]});
+  assert.deepEqual(await adapter.findTask(req),{number:44,state:"open",url});
+  const forged=createGithubTaskAdapter({allowedRepositories:[PARENT_REPO],run:async()=>[[{...issue,html_url:"https://github.com/other/repo/issues/44"}]]});
+  await assert.rejects(forged.findTask(req),/exact repository/);
+});

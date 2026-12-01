@@ -388,9 +388,9 @@
       const q = await api("/api/role-qualification");
       const rows = q.rows || [];
       const passed = rows.filter(r => r.status === "passed").length;
-      note.textContent = (q.available ? passed + "/" + rows.length + " current synthetic objective screens passed." : "GitHub evidence unavailable; any displayed results are historical, not verified current status.") + " Not product acceptance, independent expert approval, or verified billing.";
+      note.textContent = (q.available ? passed + "/" + rows.length + " current synthetic objective screens passed." : "GitHub evidence unavailable; any displayed results are historical, not verified current status.") + " These are objective screens only; trusted role qualification is not established by these results. Not product acceptance, independent expert approval, or verified billing.";
       table.replaceChildren(...rows.map(r => el("div",{class:"trk",role:"row"},
-        el("div",{role:"rowheader"},el("b",{text:r.role}),el("br"),el("small",{text:r.fixture})),
+        el("div",{role:"rowheader"},el("b",{text:r.role}),el("br"),el("small",{text:(r.scenario ? r.scenario+" · " : "")+r.fixture})),
         el("div",{role:"cell"},el("b",{text:q.available ? r.status.replaceAll("-"," ") : "historical"}),el("br"),el("small",{text:r.total ? r.checks+"/"+r.total+" checks" : "No verified result"})),
         el("div",{role:"cell"},el("small",{text:r.model || "Model not observed"}), ...(r.runUrl ? [el("br"),el("a",{href:r.runUrl,target:"_blank",rel:"noopener noreferrer",text:"Run evidence"})] : [])))));
     } catch { note.textContent = "Canonical qualification evidence unavailable; no status inferred."; table.replaceChildren(); }
