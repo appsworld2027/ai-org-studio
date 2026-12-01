@@ -129,7 +129,7 @@ try {
     assert(/401/.test(await upgrade(`https://${port}-cs-1.cloudshell.dev.evil.example`)), "look-alike domain refused");
     assert(/401/.test(await upgrade("https://evil.example")), "other site refused");
   });
-  await check("ST-01", "layout: product picker, three AI choices on the left, four tabs on the right", async () => {
+  await check("ST-01", "isolated test layout: product picker, fake legacy fixtures and app tabs", async () => {
     await page.waitForSelector(".eng[data-eng=claude]");
     assert((await page.$eval("#productPick", (s) => s.selectedOptions[0].textContent)) === "Parent Plus", "product shown");
     for (const n of ["Claude Code", "Codex", "Other models"]) assert(await page.isVisible(`.eng:has-text("${n}")`), `engine ${n}`);
@@ -146,6 +146,7 @@ try {
   // The terminal is now an advanced view behind "Terminal view"; the default for Claude Code / Codex is the chat.
   const openTerm = async (eng) => { await page.click(`.eng[data-eng=${eng}]`); await page.waitForSelector("#ePane:not([hidden])"); await page.click("#eAdvanced"); await page.waitForSelector("#termPane:not([hidden])"); };
   await check("ST-02", "test-only Claude compatibility fixture starts and receives typing", async () => {
+    await page.click(".eng[data-eng=claude]");
     assert(await page.isVisible("#ePane") && await page.isHidden("#termPane"), "Claude Code opens as a chat, not a terminal");
     await page.click("#eAdvanced"); await page.waitForSelector("#termPane:not([hidden])");
     await waitTerm(/CLAUDE ready \(mode=new, product=Parent Plus\)/);
