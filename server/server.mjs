@@ -335,7 +335,7 @@ async function chatTurn(p, chatId, text, auto, effort, wsEmit) {
   }
 }
 
-// ---------- Claude Code / Codex chats (official programs in structured mode, the user's own login) ----------
+// ---------- legacy engine compatibility harness (fake executables only; normal runtime is hard-disabled) ----------
 const TOOLS_BIN = join(HOME, ".ai-org-studio/tools/node_modules/.bin");
 // GH_NO_UPDATE_NOTIFIER: gh inside Codex's read-only sandbox must not try to write its update-check file.
 const ENGINE_ENV = { ...planEnv(), PATH: `${TOOLS_BIN}:${process.env.PATH}`, GH_NO_UPDATE_NOTIFIER: "1", GH_PROMPT_DISABLED: "1" };
