@@ -189,7 +189,7 @@
 
       <!-- Conflicts: contradictory feedback detection -->
       <section id="feedbackConflicts" hidden>
-        <h3>Conflicting feedback detected</h3>
+        <h3>Potential feedback conflicts (heuristic)</h3>
         <div class="feedback-list" id="feedbackConflictsList"></div>
       </section>
 
@@ -320,8 +320,8 @@
 
 <dialog id="dlgApps" class="wide" aria-labelledby="dlgAppsTitle">
   <form method="dialog" id="formApps">
-    <div class="row"><h3 id="dlgAppsTitle">Apps every AI can use</h3><span class="spacer"></span><button value="cancel" class="ghost" formnovalidate>Close</button></div>
-    <p class="muted">Connect an app once. Claude Code, Codex and the other models then use it directly, without asking you for access again. Keys stay on this machine (readable by you only), are never shown again, never sent to the AI, and never saved to GitHub.</p>
+    <div class="row"><h3 id="dlgAppsTitle">Connected apps for the local helper</h3><span class="spacer"></span><button value="cancel" class="ghost" formnovalidate>Close</button></div>
+    <p class="muted">Connect an app for the Studio's local helper. These connections do not grant authority to the canonical AI Org worker. Keys stay on this machine (readable by you only), are never shown again, never sent to the browser, and never saved to GitHub.</p>
     <div class="applist" id="appList"></div>
     <details class="custom"><summary>Add any other MCP server</summary>
       <label>Name<input id="cId" placeholder="e.g. linear" autocomplete="off"></label>
