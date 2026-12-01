@@ -1,4 +1,4 @@
-// Claude Code as a chat engine: the official `claude` program in its structured mode
+// Legacy Claude adapter retained for isolated fake E2E compatibility only; never launch a real subscription CLI.
 // (`-p --input-format stream-json --output-format stream-json`, the same channel the VS Code extension and Zed use).
 // It runs with the user's own Claude login (personal use; see docs/COMPLIANCE.md). The Studio never reads or stores tokens.
 // Emits Studio chat events: text, activity, tool cards, approval and question requests, usage, done.
