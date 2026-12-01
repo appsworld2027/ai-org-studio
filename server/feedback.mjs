@@ -217,7 +217,7 @@ export async function feedbackDeliveryDetail(p, number) {
     title: issue.title.replace(/\s*\[[a-z0-9-]+\]\s*$/, ""),
     slug,
     body: issue.body,
-    state: pr?.merged_at ? FEEDBACK_STATES.SHIPPED : (!pr && issue.state === "closed") ? FEEDBACK_STATES.CLOSED_UNVERIFIED :
+    state: pr?.merged_at ? FEEDBACK_STATES.MERGED : (!pr && issue.state === "closed") ? FEEDBACK_STATES.CLOSED_UNVERIFIED :
            labels.includes("ai:founder-test") ? previewUrl ? FEEDBACK_STATES.READY_FOR_TEST : FEEDBACK_STATES.PREVIEW_PENDING :
            labels.includes("ai:blocked") ? FEEDBACK_STATES.BLOCKED :
            feedbackComments.length ? FEEDBACK_STATES.FEEDBACK_GIVEN : FEEDBACK_STATES.DELIVERED,
