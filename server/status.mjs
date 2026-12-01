@@ -132,6 +132,14 @@ export function buildBoard({ backlog = [], issues = [], runs = [], previews = {}
     const url = previews[i.commit];
     if (url) demo = { feature: row.title, url, number: i.number };
   }
+  // A founder-test label is not a preview. Require a successful exact-head Preview deployment.
+  for (const row of rows.values()) {
+    const testItems = row.items.filter((item) => item.labels.includes("ai:founder-test"));
+    const hasVerifiedPreview = testItems.some((item) => item.commit && previews[item.commit]);
+    if (testItems.length && !hasVerifiedPreview && row.kind === "founder_test") {
+      Object.assign(row, { who: "Founder-test PR; preview not verified", kind: "preview_pending" });
+    }
+  }
   // Tests and deployment per feature: check runs on its pull request, and its preview link.
   for (const row of rows.values()) {
     const pr = row.items.find((i) => i.isPR && i.commit);
@@ -155,7 +163,7 @@ export function buildBoard({ backlog = [], issues = [], runs = [], previews = {}
   const recent = runs.filter((r) => r.status === "completed" && /AI agents/i.test(r.name || "") && !(r.event === "schedule" && toolFromSteps(jobs[r.id]) === "Unknown")).slice(0, 8).map((r) => ({
     title: r.display_title || r.name, event: r.event, conclusion: r.conclusion, tool: toolFromSteps(jobs[r.id]), at: r.updated_at || r.created_at, url: r.html_url }));
   const idleChecks = runs.filter((r) => r.status === "completed" && r.event === "schedule" && /AI agents/i.test(r.name || "") && toolFromSteps(jobs[r.id]) === "Unknown").length;
-  return { overview, decisions, quality, recent, idleChecks, stages: STAGES, rows: list, working, waiting, demo, next: next ? { slug: next.slug, title: next.title } : null };
+  return { overview, decisions, quality, recent, idleChecks, stages: STAGES, rows: list, working, waiting, demo, previewPending, next: next ? { slug: next.slug, title: next.title } : null };
 }
 
 // Feed lines from recent comments, newest first, in plain language.
