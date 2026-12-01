@@ -15,7 +15,7 @@ import { parseBacklog, buildBoard, feedFrom, appTarget, rosterFrom, isAgentEvide
 import { makeLedger, summarize } from "./usage.mjs";
 import { makeWorkerUsage } from "./worker-usage.mjs";
 import { makeQualificationReader } from "./role-qualification.mjs";
-import { feedbackInbox, feedbackDeliveries, feedbackDeliveryDetail, feedbackSubmit, feedbackFixes, feedbackFixDetail, feedbackConflicts, feedbackUsage } from "./feedback.mjs";
+import { feedbackInbox, feedbackDeliveries, feedbackDeliveryDetail, feedbackFixes, feedbackFixDetail, feedbackConflicts, feedbackUsage } from "./feedback.mjs";
 import { makeStore, expand, repoOf, validUrl, HOME } from "./store.mjs";
 import { PROVIDERS, publicProviders, sortModels } from "./providers.mjs";
 import { providerAllowed, modelAllowed, validProvider, validModel, planEnv, scrubPaidEnv, BLOCKED } from "./billing.mjs";
