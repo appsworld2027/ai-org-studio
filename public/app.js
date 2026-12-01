@@ -16,7 +16,7 @@
     return d;
   };
   const wsUrl = (path) => `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}${path}`;
-  let cfg = null, product = null, engine = store.get("studio.engine", "claude"), board = null, lastAppUrl = "", pollTimer = null;
+  let cfg = null, product = null, engine = store.get("studio.engine", "other"), board = null, lastAppUrl = "", pollTimer = null;
 
   // ---------- terminal (Claude Code / Codex) ----------
   const term = new window.Terminal({ fontFamily: '"Cascadia Mono", Consolas, "DejaVu Sans Mono", monospace', fontSize: 14, cursorBlink: true, scrollback: 5000,
@@ -1011,7 +1011,7 @@
     $("#providerPick").value = store.get("studio.provider", "nvidia");
     if (!$("#providerPick").value) $("#providerPick").value = "nvidia";
     loadModels($("#providerPick").value);
-    if (!["claude", "codex", "other"].includes(engine)) engine = "claude";
+    if (engine !== "other" && !cfg.terminals.some((t) => t.id === engine)) engine = "other";
     await reloadConfig();
   })();
 })();
