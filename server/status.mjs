@@ -137,7 +137,7 @@ export function buildBoard({ backlog = [], issues = [], runs = [], previews = {}
     const testItems = row.items.filter((item) => item.labels.includes("ai:founder-test"));
     const hasVerifiedPreview = testItems.some((item) => item.commit && previews[item.commit]);
     if (testItems.length && !hasVerifiedPreview && row.kind === "founder_test") {
-      Object.assign(row, { who: "Founder-test PR; preview not verified", kind: "preview_pending" });
+      Object.assign(row, { who: "Founder-test PR", kind: "preview_pending" });
     }
   }
   // Tests and deployment per feature: check runs on its pull request, and its preview link.
