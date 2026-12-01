@@ -46,6 +46,10 @@ test("missing, unsuccessful or unsafe deployments never become preview links", a
     path.includes("/deployments?") ? [{ id: 3, sha: "abc123", environment: "Preview" }] :
       [{ state: "success", environment_url: "http://preview.example" }]);
   assert.equal(unsafe, null);
+  const wrongSha = await findPreviewUrl("org/repo", { head: { sha: "abc123" } }, async (path) =>
+    path.includes("/deployments?") ? [{ id: 4, sha: "different", environment: "Preview" }] :
+      [{ state: "success", environment_url: "https://preview.example" }]);
+  assert.equal(wrongSha, null);
   assert.equal(await findPreviewUrl("org/repo", {}, async () => []), null);
 });
 
