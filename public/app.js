@@ -590,7 +590,7 @@
   $("#btnRescan").onclick = async () => { await api(`/api/products/${product.id}`, { method: "PATCH", body: JSON.stringify({ rescan: true }) }); await reloadConfig(product.id); };
 
   // ---------- agents board ----------
-  const KIND = { agent: "assigned (execution unverified)", founder: "waiting for you", loop: "automatic checks", blocked: "blocked", done: "done", queued: "not started" };
+  const KIND = { agent: "assigned (execution unverified)", founder: "waiting for founder decision", founder_test: "founder test required", loop: "automatic checks", blocked: "blocked", done: "verified integration", reported_done: "backlog marked done (unverified)", queued: "not started" };
   const initials = (who) => /^(An?|The)\b|AI Org|loop/i.test(who) ? "AI" : /^QA/.test(who) ? "QA" : who.charAt(0).toUpperCase();
   const ago = (iso) => { const m = Math.round((Date.now() - Date.parse(iso)) / 60000); return m < 1 ? "now" : m < 60 ? `${m} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : new Date(iso).toLocaleDateString(); };
   function renderBoard(b) {
@@ -599,11 +599,13 @@
     st.className = "statusline" + (b.error ? " err" : "");
     st.textContent = b.error ? `Agent status could not refresh (${b.error}). Showing what was last loaded at ${new Date(b.updatedAt).toLocaleTimeString()}.` : `Live from GitHub · updated ${new Date(b.updatedAt).toLocaleTimeString()}`;
     $("#noAiOrg").hidden = !!b.aiOrg;
-    const { completed, ongoing, blocked, upcoming } = b.overview;
+    const { completed, reportedDone, ongoing, blocked, upcoming } = b.overview;
     $("#founderDecisions").textContent = `${b.decisions.length} ${b.decisions.length === 1 ? "decision" : "decisions"}`;
     $("#founderOverview").replaceChildren(...Object.entries({ Completed: completed, Active: ongoing, Blocked: blocked, Upcoming: upcoming })
       .map(([label, count]) => el("div", {}, el("dt", { text: label }), el("dd", { text: String(count) }))));
-    $("#founderPreview").textContent = b.demo ? `Preview available for ${b.demo.feature}` : "No founder-test preview reported";
+    $("#founderReportedDone").hidden = !reportedDone;
+    $("#founderReportedDone").textContent = reportedDone ? `${reportedDone} backlog item(s) are marked done, but none count as completed without verified integration evidence.` : "";
+    $("#founderPreview").textContent = b.demo ? `Verified preview available for ${b.demo.feature}` : "No verified founder-test preview";
     const quality = $("#founderQuality");
     quality.replaceChildren(...b.quality.map((r) => el("li", {}, el("a", { href: r.url, target: "_blank", rel: "noopener",
       text: `${r.name} · ${r.conclusion || "unavailable"}${r.commit ? ` · ${r.commit.slice(0, 7)}` : ""}` }))));
@@ -659,18 +661,18 @@
       const at = b.stages.findIndex((s) => s.id === r.stage);
       const cells = b.stages.map((s, i) => {
         let k = "none";
-        if (r.kind === "done") k = "done"; else if (r.kind !== "queued") k = i < at ? "done" : i === at ? r.kind : "none";
+        if (r.kind === "done") k = "done"; else if (r.kind === "reported_done") k = "none"; else if (r.kind !== "queued") k = i < at ? "done" : i === at ? r.kind : "none";
         return el("div", { role: "cell", "aria-label": `${s.name}: ${KIND[k] || "not started"}` }, el("div", { class: `st ${k}` }));
       });
-      const sub = r.kind === "queued" ? "queued on the backlog" : r.kind === "done" ? "shipped" : `${r.who} · ${KIND[r.kind]}`;
+      const sub = r.kind === "queued" ? "queued on the backlog" : r.kind === "done" ? "verified integration" : r.kind === "reported_done" ? "Backlog marked done — integration not verified" : `${r.who} · ${KIND[r.kind]}`;
       const tests = r.tests ? `Tests ${r.tests.passed}/${r.tests.total} passed${r.tests.failed ? `, ${r.tests.failed} failed` : ""}${r.tests.running ? `, ${r.tests.running} running` : ""}` : "Tests: none yet";
-      const dep = r.deploy ? "Preview deployed" : "Not deployed";
+      const dep = r.deploy ? "Verified Preview deployment" : "No verified Preview deployment";
       t.append(el("div", { class: "trk", role: "row" }, el("div", { class: "name", role: "rowheader" }, el("b", { text: r.title }), el("small", { text: sub }), el("small", {}, `${tests} · `, r.deploy ? el("a", { href: r.deploy, target: "_blank", rel: "noopener", text: dep }) : dep)), ...cells));
     }
     $("#feed").replaceChildren(...(b.feed.length ? b.feed.map((f) => el("a", { href: f.url, target: "_blank", rel: "noopener" }, el("time", { text: ago(f.at) }), f.actor ? `${f.actor} · ${f.text}` : f.text)) : [el("div", { class: "idle", text: "Nothing yet." })]));
-    const focus = b.rows.find((r) => r.kind === "founder") || b.rows.find((r) => r.kind === "agent" || r.kind === "loop" || r.kind === "blocked");
+    const focus = b.rows.find((r) => r.kind === "founder") || b.rows.find((r) => r.kind === "founder_test") || b.rows.find((r) => r.kind === "agent" || r.kind === "loop" || r.kind === "blocked");
     $("#focus").hidden = !focus;
-    if (focus) { $("#focusTitle").textContent = focus.title; const p = $("#focusStage"); p.className = `stagepill ${focus.kind}`; p.textContent = focus.kind === "founder" ? "Waiting for your OK" : `${b.stages.find((s) => s.id === focus.stage)?.name || ""}: ${focus.who}`; }
+    if (focus) { $("#focusTitle").textContent = focus.title; const p = $("#focusStage"); p.className = `stagepill ${focus.kind}`; p.textContent = focus.kind === "founder" ? "Waiting for founder decision" : focus.kind === "founder_test" ? "Ready for founder test" : `${b.stages.find((s) => s.id === focus.stage)?.name || ""}: ${focus.who}`; }
     setApp(b.app);
   }
 
