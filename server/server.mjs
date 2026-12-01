@@ -166,13 +166,18 @@ async function loadBoard(p) {
   for (const i of issues) if (i.pull_request && prBy[i.number]) Object.assign(i, { branch: prBy[i.number].head.ref, head: prBy[i.number].head });
   const backlog = backlogFile?.content ? parseBacklog(Buffer.from(backlogFile.content, "base64").toString("utf8")) : [];
   const previews = {};
+  const safePreviewUrl = (value) => {
+    try { const u = new URL(value); return u.protocol === "https:" && !!u.hostname && !u.username && !u.password; }
+    catch { return false; }
+  };
   for (const i of issues.filter((x) => x.pull_request && x.labels.some((l) => l.name === "ai:founder-test") && x.head?.sha)) {
     try {
       for (const d of (await ghJson(`${R}/deployments?sha=${i.head.sha}&per_page=5`)) || []) {
-        const st = ((await ghJson(`${R}/deployments/${d.id}/statuses?per_page=5`)) || []).find((s) => s.state === "success" && s.environment_url);
-        if (st) { previews[i.branch] = st.environment_url; break; }
+        if (d.sha !== i.head.sha || !/preview/i.test(String(d.environment || "")) || !Number.isSafeInteger(d.id)) continue;
+        const st = ((await ghJson(`${R}/deployments/${d.id}/statuses?per_page=5`)) || []).find((s) => s.state === "success" && safePreviewUrl(s.environment_url));
+        if (st) { previews[i.head.sha] = st.environment_url; break; }
       }
-    } catch { /* no preview yet */ }
+    } catch { /* no exact-candidate Preview evidence yet */ }
   }
   const wr = runs?.workflow_runs || [], agentRuns = wr.filter(isAgentEvidenceRun).slice(0, 8), jobs = {}, jobDetails = {};
   await Promise.all(agentRuns.map(async (r) => { try { jobDetails[r.id] = ((await ghJson(`${R}/actions/runs/${r.id}/jobs`))?.jobs || []); jobs[r.id] = jobDetails[r.id].flatMap((j) => j.steps || []); } catch { /* tool stays Unknown */ } }));
