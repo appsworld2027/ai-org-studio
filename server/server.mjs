@@ -339,7 +339,7 @@ async function chatTurn(p, chatId, text, auto, effort, wsEmit) {
 const TOOLS_BIN = join(HOME, ".ai-org-studio/tools/node_modules/.bin");
 // GH_NO_UPDATE_NOTIFIER: gh inside Codex's read-only sandbox must not try to write its update-check file.
 const ENGINE_ENV = { ...planEnv(), PATH: `${TOOLS_BIN}:${process.env.PATH}`, GH_NO_UPDATE_NOTIFIER: "1", GH_PROMPT_DISABLED: "1" };
-const BINS = { claude: process.env.STUDIO_CLAUDE_BIN || "claude", codex: process.env.STUDIO_CODEX_BIN || "codex" };
+const BINS = { claude: process.env.STUDIO_CLAUDE_BIN || join(ROOT, "e2e/fake/claude"), codex: process.env.STUDIO_CODEX_BIN || join(ROOT, "e2e/fake/codex") };
 const CODEX_CONFIG = (process.env.STUDIO_CODEX_CONFIG || "").split("\n").filter(Boolean);   // tests point Codex at a stand-in model server
 // Every chat starts with: the Studio rules + the Garage rules + the shared memory pack (same for every AI and login).
 const memoryBlock = (p) => { if (!garage.ready()) return ""; garage.ensureProduct(p); const m = garage.memoryPack(p); return `${garage.rules(p)}\n\n## What happened before (shared by every AI and login — read it before you start)\n${m}`; };
