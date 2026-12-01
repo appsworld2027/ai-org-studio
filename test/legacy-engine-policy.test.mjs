@@ -1,5 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { legacyEnginesEnabled } from "../server/legacy-engine-policy.mjs";
 
 test("legacy Claude/Codex adapters are disabled in normal runtime", () => {
@@ -16,4 +19,13 @@ test("legacy adapters are available only to the isolated test harness", () => {
 
 test("production cannot enable legacy adapters, even with the test flag", () => {
   assert.equal(legacyEnginesEnabled({ NODE_ENV: "production", STUDIO_TEST_MODE: "1" }), false);
+});
+
+test("retired launcher refuses direct Claude/Codex execution", () => {
+  const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+  for (const engine of ["claude", "codex"]) {
+    const result = spawnSync("bash", [resolve(root, "bin/engine.sh"), engine], { encoding: "utf8" });
+    assert.equal(result.status, 64);
+    assert.match(result.stderr, /engines are disabled/i);
+  }
 });
