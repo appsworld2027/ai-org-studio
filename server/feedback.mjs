@@ -5,12 +5,12 @@ import { ghJson } from "./utils.mjs";
 
 export const FEEDBACK_STATES = {
   DELIVERED: "delivered",           // ai:delivery label present
-  FEEDBACK_GIVEN: "feedback_given", // founder posted /changes or /discuss
-  FIX_IN_PROGRESS: "fix_in_progress", // ai:fix issue exists, Dev working
-  QA_IN_PROGRESS: "qa_in_progress",   // ai:qa label, Quinn testing
-  REVIEW_IN_PROGRESS: "review_in_progress", // ai:review label, Rex reviewing
-  READY_FOR_TEST: "ready_for_test",   // ai:founder-test PR open, preview available
-  ACCEPTED: "accepted",               // founder posted /approve
+  FEEDBACK_GIVEN: "feedback_given", // feedback command observed; actor and worker are not verified
+  FIX_IN_PROGRESS: "fix_in_progress", // ai:fix issue exists; execution is not verified
+  QA_IN_PROGRESS: "qa_in_progress",   // ai:qa label; QA run is not verified
+  REVIEW_IN_PROGRESS: "review_in_progress", // ai:review label; independent verdict is not verified
+  READY_FOR_TEST: "ready_for_test",   // successful exact-head Preview deployment is available
+  ACCEPTED: "accepted",               // approval comment observed; merge/release is separate
   MERGED: "merged",                   // PR merged into its target; release is separate
   BLOCKED: "blocked",                 // ai:blocked label
   PREVIEW_PENDING: "preview_pending", // founder-test PR exists but no verified preview deployment
