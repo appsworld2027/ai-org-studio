@@ -71,7 +71,7 @@ export function getQASummary(comments, issueNumber) {
            (body.includes("QA") || body.includes("Quinn") || body.includes("ai-org:qa"));
   });
   if (!qaComments.length) return { status: "unknown", verified: false, summary: "No QA report found", details: [] };
-  const latest = qaComments[0];
+  const latest = [...qaComments].sort((a, b) => new Date(b.created_at || 0) - new Date(a.created_at || 0))[0];
   return {
     status: "reported",
     verified: false,
@@ -88,7 +88,7 @@ export function getReviewVerdict(comments, issueNumber) {
            (body.includes("Verdict") || body.includes("Rex") || body.includes("ai-org:review"));
   });
   if (!reviewComments.length) return { verdict: "pending", verified: false, summary: "No review report found" };
-  const latest = reviewComments[0];
+  const latest = [...reviewComments].sort((a, b) => new Date(b.created_at || 0) - new Date(a.created_at || 0))[0];
   return {
     verdict: "reported",
     verified: false,
@@ -106,8 +106,7 @@ export async function feedbackInbox(p) {
   for (const issue of issues.filter(item => item.state === "open" && !item.pull_request)) {
     const labels = issue.labels.map(l => l.name);
     const slug = slugOf(issue.title);
-    const isPR = !!issue.pull_request;
-    const previewUrl = isPR ? await findPreviewUrl(p.repo, issue) : null;
+    const previewUrl = null;
     const qa = getQASummary(comments, issue.number);
     const review = getReviewVerdict(comments, issue.number);
     const founderFeedback = comments.find(c =>
@@ -121,7 +120,7 @@ export async function feedbackInbox(p) {
       slug,
       state: founderFeedback ? FEEDBACK_STATES.FEEDBACK_GIVEN : FEEDBACK_STATES.DELIVERED,
       previewUrl,
-      pullRequestUrl: isPR ? issue.html_url : null,
+      pullRequestUrl: null,
       qa,
       review,
       founderFeedback: founderFeedback ? { type: parseFounderCommand(founderFeedback.body).type, text: parseFounderCommand(founderFeedback.body).text, at: founderFeedback.created_at } : null,
