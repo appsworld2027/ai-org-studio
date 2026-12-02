@@ -140,6 +140,11 @@ export function createGithubTaskAdapter({ run = runGh, allowedRepositories = [],
       throw new Error("The feature contract is not ready for founder approval");
     }
 
+    const permission = await run(["api", `repos/${repository}/collaborators/${conversation.actorLogin}/permission`]);
+    if (!["admin", "write", "maintain"].includes(String(permission?.permission || "").toLowerCase())) {
+      throw new Error("The Studio GitHub identity lacks a founder-capable repository permission; AI Org would not accept its command.");
+    }
+
     const comment = await run([
       "api", "--method", "POST", `repos/${repository}/issues/${issueNumber}/comments`,
       "-f", `body=${body}`
@@ -149,7 +154,8 @@ export function createGithubTaskAdapter({ run = runGh, allowedRepositories = [],
       !comment ||
       typeof comment.html_url !== "string" ||
       !comment.html_url.toLowerCase().startsWith(expectedPrefix.toLowerCase()) ||
-      comment.user?.login?.toLowerCase() !== conversation.actorLogin.toLowerCase()
+      comment.user?.login?.toLowerCase() !== conversation.actorLogin.toLowerCase() ||
+      !["OWNER", "MEMBER", "COLLABORATOR"].includes(String(comment.author_association || "").toUpperCase())
     ) {
       throw new Error("GitHub did not confirm the founder comment in the exact issue");
     }
