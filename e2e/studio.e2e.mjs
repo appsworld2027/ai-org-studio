@@ -413,12 +413,14 @@ try {
     await page.reload(); await page.waitForSelector(".ask.done .opt.chosen", { timeout: 8000 });
   });
   await check("ST-21", "model picker in the text box: switching model applies to the open chat (like Cursor)", async () => {
-    await page.selectOption("#modelPick", "test/model-b"); await page.waitForTimeout(400);
+    await page.waitForSelector("#btnSend:enabled");
+    const before = modelLog.length;
+    await page.selectOption("#modelPick", "test/model-b");
     await page.fill("#ask", "Write down my dark mode idea again"); await page.keyboard.press("Enter");
     await page.waitForSelector(".toolcard.ask button:has-text('Allow')", { timeout: 8000 }); await page.click(".toolcard.ask button:has-text('Allow')");
-    await page.waitForFunction(() => document.querySelectorAll(".msg.ai").length >= 3, null, { timeout: 8000 });
-    const last = modelLog.filter((l) => l.path === "/v1/chat/completions").at(-1);
-    assert(last.body.model === "test/model-b", `model used: ${last.body.model}`);
+    await page.waitForSelector("#btnSend:enabled", { timeout: 8000 });
+    const calls = modelLog.slice(before).filter((l) => l.path === "/v1/chat/completions");
+    assert(calls.length > 0 && calls.every(l => l.body.model === "test/model-b"), `models used for new turn: ${calls.map(l => l.body.model).join(", ")}`);
   });
   await check("ST-09", "no app link → Prototype tab is the default and shows the HTML prototype from git", async () => {
     const ctx2 = await browser.newContext(); const p2 = await ctx2.newPage(); await p2.goto(`${base}/?k=${TOKEN}`);
