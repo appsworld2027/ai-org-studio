@@ -24,7 +24,15 @@ async function refreshFeature() {
     find("feature-status").textContent = run.status !== "completed" ? `AI Org intake #${run.id} · ${run.status}` :
       run.conclusion === "success" ? "AI Org recorded the request. Discovery and implementation are pending." :
         `AI Org intake ended with status ${run.conclusion || "unknown"}.`;
-    if (run.status !== "completed") featureTimer = setTimeout(refreshFeature, 8000);
+    const pilotLink = find("feature-pilot-evidence");
+    pilotLink.hidden = !run.pilot;
+    if (run.pilot) {
+      pilotLink.href = run.pilot.url;
+      find("feature-status").textContent = run.pilot.status !== "completed" ? `AI Org pilot #${run.pilot.id} · ${run.pilot.status}` :
+        run.pilot.conclusion === "success" ? "AI Org verified the approved reminder preset. The reviewed preview is available above." :
+          `AI Org pilot ended with status ${run.pilot.conclusion || "unknown"}. Open the evidence for details.`;
+    }
+    if (run.status !== "completed" || (run.pilot && run.pilot.status !== "completed")) featureTimer = setTimeout(refreshFeature, 8000);
   } catch (error) {
     if (generation === featureGeneration && id === featureRun) {
       find("feature-status").textContent = error.message;
@@ -44,6 +52,7 @@ find("feature-form").addEventListener("submit", async event => {
   clearTimeout(featureTimer);
   find("feature-refresh").hidden = true;
   find("feature-evidence").hidden = true;
+  find("feature-pilot-evidence").hidden = true;
   find("feature-status").textContent = "Sending the request to AI Org…";
   try {
     const result = await api("/api/features", {

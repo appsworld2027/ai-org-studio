@@ -104,7 +104,16 @@ export function makeHostedTest({ env = process.env, request = fetch } = {}) {
               run.event !== "workflow_dispatch" || run.head_branch !== "main" || String(run.actor?.id) !== founderId) {
             return send(404, { error: "Feature intake run not found." });
           }
-          return send(200, { id, url: intakeRunUrl(id), status: run.status, conclusion: run.conclusion });
+          let pilot = null;
+          if (run.conclusion === "success") {
+            const deliveries = await github(`${API}/workflows/reminder-pilot.yml/runs?event=workflow_run&branch=main&per_page=50`, { token }).catch(() => null);
+            const row = deliveries?.workflow_runs?.find(candidate =>
+              candidate.display_title === `Reminder preview intake ${id}` && candidate.event === "workflow_run" &&
+              candidate.head_branch === "main" && candidate.path === ".github/workflows/reminder-pilot.yml" &&
+              Number.isSafeInteger(candidate.id) && candidate.id > 0);
+            if (row) pilot = { id: row.id, url: intakeRunUrl(row.id), status: row.status, conclusion: row.conclusion };
+          }
+          return send(200, { id, url: intakeRunUrl(id), status: run.status, conclusion: run.conclusion, pilot });
         }
         if (req.headers["content-type"]?.split(";")[0].trim().toLowerCase() !== "application/json") {
           return send(415, { error: "Submit a feature request as JSON." });

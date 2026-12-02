@@ -4,17 +4,17 @@
     "all": {
       "label": "All",
       "completed": null,
-      "emptyMessage": "No reminders yet."
+      "emptyMessage": "No reminders"
     },
     "pending": {
       "label": "Pending",
       "completed": false,
-      "emptyMessage": "No pending reminders."
+      "emptyMessage": "No pending reminders"
     },
     "completed": {
       "label": "Completed",
       "completed": true,
-      "emptyMessage": "No completed reminders."
+      "emptyMessage": "No completed reminders"
     }
   }
 }
