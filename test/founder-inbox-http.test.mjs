@@ -179,3 +179,17 @@ test("an idea can be saved and recovered while Maya dispatch is blocked", async 
   assert.equal(store.get(input.requestId).description, input.description);
   assert.match(res.body.message, /Maya has not received it/);
 });
+
+test("a draft retry cannot present an existing submission as unsent", async (t) => {
+  const store = inbox(t);
+  store.submit({ ...input, product: product.name, repository: product.repo });
+  store.update(input.requestId, { status: "submitted", githubIssueNumber: 12 });
+  const res = response();
+  await handleFounderInbox(request("POST", { ...input, draftOnly: true }), res, store, {
+    resolveProduct: () => product,
+    dispatch: async () => assert.fail("draft retry must not dispatch"),
+  });
+  assert.equal(res.statusCode, 409);
+  assert.equal(res.body.task.githubIssueNumber, 12);
+  assert.doesNotMatch(res.body.error, /Maya has not received/);
+});

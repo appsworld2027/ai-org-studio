@@ -56,6 +56,9 @@ export async function handleFounderInbox(req, res, inbox, options = {}) {
         requestId: input.requestId, title: input.title, description: input.description,
         productId: product.id, product: product.name, repository: product.repo, draftOnly: true,
       });
+      if (task.status !== "draft") {
+        return respond(409, { task, error: "This request already has an intake record. Reopen Founder Inbox to check its status." });
+      }
       return respond(201, { task, message: "Idea draft saved. Maya has not received it." });
     }
     if (!dispatchEnabled) {

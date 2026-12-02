@@ -132,7 +132,7 @@
       if (task.status === "draft") {
         const reuse = document.createElement("button");
         reuse.type = "button";
-        reuse.textContent = "Use draft";
+        reuse.textContent = "Copy draft";
         reuse.onclick = () => {
           if (products.some(entry => entry.id === task.productId)) product.value = task.productId;
           title.value = task.title;
