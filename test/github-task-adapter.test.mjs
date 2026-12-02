@@ -301,6 +301,7 @@ function mayaConversationFixture({ login = "appsworld2027", stage = "ai:founder-
   const run = async args => {
     calls.push(args);
     if (args[0] === "api" && args[1] === "user") return { login, id: 352282836 };
+    if (args[0] === "api" && args[1] === `repos/${PARENT_REPO}/collaborators/${login}/permission`) return { permission: "admin" };
     if (args[0] === "api" && args[1] === `repos/${PARENT_REPO}/issues/44`) return issue;
     if (args[0] === "api" && args[1] === `repos/${PARENT_REPO}/issues/44/comments?per_page=100`) return comments;
     if (args[0] === "api" && args[1] === "--method" && args[2] === "POST") {
@@ -310,7 +311,8 @@ function mayaConversationFixture({ login = "appsworld2027", stage = "ai:founder-
         body,
         html_url: url + "#issuecomment-99",
         created_at: "2026-12-02T10:01:00Z",
-        user: { login, type: "User" }
+        user: { login, type: "User" },
+        author_association: "OWNER"
       };
     }
     throw new Error("Unexpected conversation GitHub call: " + args.join(" "));
