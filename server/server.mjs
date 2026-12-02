@@ -46,6 +46,7 @@ import { makeHostedSignIn } from "./hosted-signin.mjs";
 import { legacyEnginesEnabled } from "./legacy-engine-policy.mjs";
 import { evaluateQualityEvidence } from "./quality-evidence.mjs";
 import { makeNotificationCenter } from "./notifications.mjs";
+import { projectReleaseHealth, evaluateDeliveryLanes } from "./release-health.mjs";
 
 scrubPaidEnv();
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -748,6 +749,36 @@ if (req.method === "GET") {
       const updated = notificationCenter.acknowledge({ productId: p.id, id: m[2], actor });
       if (!updated) return json(res, 404, { error: "Notification not found" });
       return json(res, 200, { ok: true, notification: updated });
+    }
+    if ((m = path.match(/^\/api\/products\/([a-z0-9-]+)\/release-health$/))) {
+      const p = store.products.get(m[1]); if (!p) return json(res, 404, { error: "No such product" });
+      if (req.method === "GET") {
+        const saved = store.readJson("release-health.json", {})[p.id] || null;
+        return json(res, 200, saved || { productId: p.id, trustLabel: "unknown", healthy: false, rollbackReady: false, flags: [], history: [] });
+      }
+      if (req.method === "POST") {
+        const b = await readBody(req, 65536);
+        const projected = projectReleaseHealth(b);
+        const all = store.readJson("release-health.json", {});
+        all[p.id] = { productId: p.id, ...projected, updatedAt: new Date().toISOString() };
+        store.writeJson("release-health.json", all);
+        return json(res, 200, all[p.id]);
+      }
+    }
+    if ((m = path.match(/^\/api\/products\/([a-z0-9-]+)\/lanes$/))) {
+      const p = store.products.get(m[1]); if (!p) return json(res, 404, { error: "No such product" });
+      if (req.method === "GET") {
+        const saved = store.readJson("lanes.json", {})[p.id] || null;
+        return json(res, 200, saved || { productId: p.id, ok: true, trustLabel: "unknown", conflicts: [], lanes: [], activeAttempts: [] });
+      }
+      if (req.method === "POST") {
+        const b = await readBody(req, 65536);
+        const evaluated = evaluateDeliveryLanes(b);
+        const all = store.readJson("lanes.json", {});
+        all[p.id] = { productId: p.id, ...evaluated, updatedAt: new Date().toISOString() };
+        store.writeJson("lanes.json", all);
+        return json(res, 200, all[p.id]);
+      }
     }
     if ((m = path.match(/^\/api\/products\/([a-z0-9-]+)\/team$/))) {
       const p = store.products.get(m[1]); if (!p) return json(res, 404, { error: "No such product" });
