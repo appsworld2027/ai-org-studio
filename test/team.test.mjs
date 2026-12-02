@@ -137,6 +137,20 @@ test("thinking effort: each provider gets its own field; a model that refuses it
   assert.ok(events.some((e) => e.t === "note" && /does not take a thinking level/.test(e.message)));
 });
 
+test("dynamic models and family-level reviewer independence work across user-configured engines", () => {
+  const rows = plan({
+    agents: TEAM,
+    available: all(["claude:opus", "claude:sonnet", "free:deepseek-custom", "free:qwen-3.8-27b"]),
+    dynamicModels: [
+      { id: "free:deepseek-custom", name: "DeepSeek Custom (free)", engine: "free", family: "deepseek", cost: 0, s: { reasoning: 3, coding: 3, review: 2, writing: 2, product: 2, toolUse: 3, speed: 2 } }
+    ],
+    overrides: { "dev-coder": "claude:opus" },
+  });
+  assert.equal(pick(rows, "dev-coder"), "claude:opus");
+  const rex = rows.find((r) => r.slug === "rex-reviewer");
+  assert.notEqual(rex.pick.family, "claude", "reviewer must use a distinct model family, not another Claude model");
+});
+
 test("builders cannot select the reserved independent reviewer model", () => {
   const agents = [...TEAM, A("tara-database", "Tara"), A("ravi-integration", "Ravi")];
   const overrides = Object.fromEntries(["dev-coder", "tara-database", "ravi-integration"].map(slug => [slug, REVIEWER]));
@@ -147,6 +161,7 @@ test("builders cannot select the reserved independent reviewer model", () => {
   }
   assert.equal(pick(rows, "rex-reviewer"), REVIEWER);
 });
+
 test("reviewer-only connection cannot substitute for an unavailable builder", () => {
   const rows = plan({ agents: TEAM, available: all([REVIEWER]) });
   assert.equal(pick(rows, "dev-coder"), undefined);

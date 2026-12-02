@@ -1,6 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { dispatchTask } from "../server/task-dispatch.mjs";
+import { STUDIO_CAPABILITY_PACKS } from "../server/execution-broker.mjs";
 
 const PARENT_REPO = "appsworld2027/Parent-plus-";
 const policy = {
@@ -211,4 +215,41 @@ test("assignment is stable, cannot be overwritten by founder text, and exact iss
   assert.equal(first.body,saved);
   args.github.ensureTask=async()=>({number:77,state:"open",url:"https://github.com/appsworld2027/other/issues/77"});
   await assert.rejects(dispatchTask(args),/valid task URL/);
+});
+
+test("Task dispatch executes via bounded Studio broker and returns signed execution receipt", async () => {
+  const args = input();
+  args.studioManifest.executionPolicy.allowedEngines = ["free", "claude"];
+  const root = mkdtempSync(join(tmpdir(), "studio-broker-"));
+  try {
+    const result = await dispatchTask({
+      ...args,
+      requestedEngine: "claude",
+      availableEngines: { free: true, claude: true },
+      broker: {
+        provider: { id: "claude" },
+        model: "claude:opus",
+        root,
+        signingKey: "studio-hmac-key",
+        capabilityPacks: ["market-research", "product-analytics"],
+        runner: async ({ emit, systemPrompt }) => {
+          assert.match(systemPrompt, /market-research/);
+          emit({ t: "tool", name: "read_file", path: "README.md", id: "t1" });
+          emit({ t: "usage", models: [{ input: 50, output: 20 }] });
+          emit({ t: "text", text: "Discovery complete and verified." });
+        }
+      }
+    });
+    assert.equal(STUDIO_CAPABILITY_PACKS.length, 8);
+    assert.equal(result.status, "completed");
+    assert.equal(result.dispatchEligible, true);
+    assert.equal(result.engine, "claude");
+    assert.equal(result.executionVerified, true);
+    assert.deepEqual(result.executionReceipt.payload.capabilityPacks, ["market-research", "product-analytics"]);
+    assert.equal(result.executionReceipt.schema, "ai-org-execution-receipt/v1");
+    assert.equal(result.executionReceipt.payload.usage.totalTokens, 70);
+    assert.match(result.executionReceipt.controllerSignature, /^hmac-sha256:[a-f0-9]{64}$/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });

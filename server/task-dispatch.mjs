@@ -1,4 +1,5 @@
-import { authorizeExecution } from "./execution-policy.mjs";
+import { evaluateWorkerPolicy } from "./execution-policy.mjs";
+import { executeBoundedStudioTask } from "./execution-broker.mjs";
 import { createHash } from "node:crypto";
 
 const validRequestId = (value) =>
@@ -20,31 +21,41 @@ export async function dispatchTask({
   title,
   description,
   requestId,
+  requestedEngine = "free",
+  assignedRole = "maya-ai-pm",
+  stage = "ai:discovery",
   availableEngines = { free: false },
   providerEligibilityVerified = false,
-  github
+  workerReady = true,
+  isolatedBrokerReady = true,
+  github,
+  broker = null
 } = {}) {
   if (!validRepository(repository) || !allowlistedRepository(allowedRepositories, repository)) {
     throw new Error("Repository is not allowlisted for product dispatch");
   }
 
-  if (providerEligibilityVerified !== true) {
-    return { status: "paused", reason: "Provider-enforced zero-charge eligibility is unverified; no task was submitted." };
+  if (requestedEngine === "free" && providerEligibilityVerified !== true) {
+    return { status: "paused", dispatchEligible: false, reason: "Provider-enforced zero-charge eligibility is unverified; no task was submitted." };
   }
 
-  const studioPolicy = authorizeExecution({
+  const studioPolicy = evaluateWorkerPolicy({
     manifest: studioManifest,
-    requestedEngine: "free",
-    availableEngines
+    requestedEngine,
+    availableEngines,
+    workerReady,
+    isolatedBrokerReady
   });
-  if (!studioPolicy.allowed) return { status: "paused", reason: studioPolicy.reason };
+  if (!studioPolicy.allowed) return { status: "paused", dispatchEligible: false, reason: studioPolicy.reason };
 
   let productPolicy;
   if (productManifest && typeof productManifest === "object" && productManifest.executionPolicy) {
-    productPolicy = authorizeExecution({
+    productPolicy = evaluateWorkerPolicy({
       manifest: productManifest,
-      requestedEngine: "free",
-      availableEngines
+      requestedEngine,
+      availableEngines,
+      workerReady,
+      isolatedBrokerReady
     });
   } else if (
     productManifest && typeof productManifest === "object" &&
@@ -54,7 +65,7 @@ export async function dispatchTask({
     // Explicitly approved inheritance for products whose manifest predates executionPolicy.
     productPolicy = studioPolicy;
   } else {
-    return { status: "paused", reason: "Product execution policy is missing and inheritance is not approved" };
+    return { status: "paused", dispatchEligible: false, reason: "Product execution policy is missing and inheritance is not approved" };
   }
   if (!productPolicy.allowed) return { status: "paused", reason: productPolicy.reason };
 
@@ -118,22 +129,52 @@ export async function dispatchTask({
     requestId,
     title: taskTitle,
     body,
-    labels: ["ai:discovery", "engine:free"]
+    labels: [stage, `engine:${studioPolicy.engine}`]
   });
 
   if (!Number.isInteger(task?.number) || task.number <= 0 || typeof task?.url !== "string" || task.url.toLowerCase() !== `https://github.com/${repository.toLowerCase()}/issues/${task.number}`) {
     throw new Error("GitHub did not confirm a valid task URL and issue number");
   }
 
+  // If a live broker configuration is supplied, execute the bounded task immediately
+  // and return a verifiable execution receipt.
+  if (broker && typeof broker === "object") {
+    const execResult = await executeBoundedStudioTask({
+      requestId,
+      repository,
+      title: taskTitle,
+      description: description.trim(),
+      role: assignedRole,
+      stage,
+      engine: studioPolicy.engine,
+      ...broker,
+    });
+    return {
+      status: execResult.ok ? "completed" : "failed",
+      dispatchEligible: true,
+      repository,
+      productName,
+      taskNumber: task.number,
+      taskUrl: task.url,
+      requestId,
+      assignedRole,
+      engine: studioPolicy.engine,
+      executionVerified: execResult.ok,
+      executionReceipt: execResult.receipt,
+      finalText: execResult.finalText,
+    };
+  }
+
   return {
     status: "submitted",
+    dispatchEligible: true,
     repository,
     productName,
     taskNumber: task.number,
     taskUrl: task.url,
     requestId,
-    assignedRole: "maya-ai-pm",
-    engine: "free",
+    assignedRole,
+    engine: studioPolicy.engine,
     provider: studioManifest.executionPolicy.provider || "selected by the canonical AI Org router",
     model: "selected by the canonical AI Org router",
     workerDispatchStatus: "issue-created-awaiting-worker",
