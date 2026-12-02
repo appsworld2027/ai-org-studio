@@ -19,7 +19,7 @@ Remote branch refs are counted even when their PRs are merged.
 - Starting SHA after a verified fast-forward to the parent: `6b5b73afe667fb92cac93d6594b1fcc17ceac03b`
 - Purpose: consolidate Studio audit remediation, preview evidence correctness, backlog visibility and branch-policy enforcement.
 - Intended destination: `main`
-- Last code/test-validated remediation head: `887e6ae71a6e403d7952299dfb2084acf7d69fb3`
+- Last code/test-validated remediation head: `5bb1851b6ae7453b3fdc58f71e7c239165226e17`
 - PR #56 may have a later documentation-only head; use the live PR head SHA for merge verification.
 
 ## Existing branch reconciliation
@@ -39,7 +39,7 @@ The three retirement candidates were compared against `main` immediately before 
 |---|---|---|
 | Parent recorded | `main` and exact starting SHA above | Passed |
 | Work scope consolidated | One existing branch reused; no additional ChatGPT branch created | Passed |
-| Tests before merge | Studio unit + browser CI on exact code head `887e6ae` | Passed: 245/245 unit tests; 37/37 browser checks; ST-41 passed; no browser errors (run #46807401720) |
+| Tests before merge | Studio unit + browser CI on exact code head `887e6ae` | Passed: 247/247 unit tests; 37/37 browser checks; ST-07 and ST-41 passed; no browser errors (run #46808182550) |
 | Independent review | Exact diff and acceptance checks | Pending final review of PR #56 |
 | Merge into parent | PR #56 merged to `main` | Pending |
 | Post-merge verification | Remote `main` contains changes and CI passes | Pending |
@@ -47,9 +47,9 @@ The three retirement candidates were compared against `main` immediately before 
 
 ## Current CI evidence
 
-- Studio checks: [run #46807401720](https://github.com/appsworld2027/ai-org-studio/actions/runs/46807401720) — 245/245 unit tests and 37/37 browser E2E checks passed; ST-41 passed; no browser errors.
-- Branch policy: [run #46807401710](https://github.com/appsworld2027/ai-org-studio/actions/runs/46807401710) — failed as intended because four ChatGPT remote refs remain (maximum three).
-- GitLab mirror: [run #46807393101](https://github.com/appsworld2027/ai-org-studio/actions/runs/46807393101) — succeeded.
+- Studio checks: [run #46808182550](https://github.com/appsworld2027/ai-org-studio/actions/runs/46808182550) — 247/247 unit tests and 37/37 browser E2E checks passed; ST-07 and ST-41 passed; no browser errors.
+- Branch policy: [run #46808182540](https://github.com/appsworld2027/ai-org-studio/actions/runs/46808182540) — failed as intended because four ChatGPT remote refs remain (maximum three).
+- GitLab mirror: [run #46808177607](https://github.com/appsworld2027/ai-org-studio/actions/runs/46808177607) — succeeded.
 - S03 implementation: merged PRs are shown as `merged_unverified` unless exact merge SHA checks pass and the configured intended parent matches; see the decision log.
 
 ## Rules
