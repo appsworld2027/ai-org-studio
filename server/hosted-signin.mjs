@@ -6,13 +6,29 @@ const github = "https://github.com";
 const cookie = (name, value, age) => `${name}=${value}; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=${age}`;
 const random = () => randomBytes(32).toString("base64url");
 
+export function hostedSignInSettings(env) {
+  let origin;
+  try {
+    const url = new URL(env.RENDER_EXTERNAL_URL);
+    if (url.protocol === "https:" && !url.username && !url.password) origin = url.origin;
+  } catch {
+    // Missing or invalid configuration is reported by name.
+  }
+  const invalid = [];
+  if (!origin) invalid.push("RENDER_EXTERNAL_URL");
+  if (!env.STUDIO_GITHUB_CLIENT_ID?.trim()) invalid.push("STUDIO_GITHUB_CLIENT_ID");
+  if (!env.STUDIO_GITHUB_CLIENT_SECRET?.trim()) invalid.push("STUDIO_GITHUB_CLIENT_SECRET");
+  if (!(env.STUDIO_SESSION_SECRET?.trim().length >= 32)) invalid.push("STUDIO_SESSION_SECRET");
+  return { origin, invalid };
+}
+
 export function makeHostedSignIn({ env, request, api }) {
-  const origin = env.RENDER_EXTERNAL_URL && new URL(env.RENDER_EXTERNAL_URL).origin;
-  const clientId = env.STUDIO_GITHUB_CLIENT_ID;
-  const clientSecret = env.STUDIO_GITHUB_CLIENT_SECRET;
+  const { origin, invalid } = hostedSignInSettings(env);
+  const clientId = env.STUDIO_GITHUB_CLIENT_ID?.trim();
+  const clientSecret = env.STUDIO_GITHUB_CLIENT_SECRET?.trim();
   const sessionSecret = env.STUDIO_SESSION_SECRET;
   const users = new Set((env.STUDIO_GITHUB_USER_IDS || "352282836").split(",").map(id => id.trim()));
-  const configured = Boolean(origin?.startsWith("https://") && clientId && clientSecret && sessionSecret?.length >= 32);
+  const configured = invalid.length === 0;
   const callbackUrl = `${origin}/auth/github/callback`;
   const sign = payload => createHmac("sha256", sessionSecret).update(payload).digest("hex");
 
