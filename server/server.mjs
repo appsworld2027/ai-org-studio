@@ -162,7 +162,7 @@ async function loadBoard(p) {
   const R = `repos/${p.repo}`;
   const [issues, pulls, mergedPullsResponse, runs, comments, backlogFile] = await Promise.all([
     ghJson(`${R}/issues?state=open&per_page=100`), ghJson(`${R}/pulls?state=open&per_page=100`),
-    ghJson(`${R}/pulls?state=closed&sort=updated&direction=desc&per_page=50`),
+    ghJson(`${R}/pulls?state=closed&sort=updated&direction=desc&per_page=50`).catch(() => []),
     ghJson(`${R}/actions/runs?per_page=25`),
     ghJson(`${R}/issues/comments?sort=created&direction=desc&per_page=40`), ghJson(`${R}/contents/${p.backlog || "docs/product/BACKLOG.md"}`).catch(() => null),
   ]);
