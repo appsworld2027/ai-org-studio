@@ -6,6 +6,53 @@ const start = find("start");
 let waitingFor;
 let checksTimer;
 let waitDeadline;
+let featureRun;
+let featureTimer;
+
+async function refreshFeature() {
+  clearTimeout(featureTimer);
+  try {
+    const run = await api(`/api/features/${featureRun}`);
+    const evidence = find("feature-evidence");
+    evidence.href = run.url;
+    evidence.hidden = false;
+    find("feature-status").textContent = run.status !== "completed" ? `AI Org intake #${run.id} · ${run.status}` :
+      run.conclusion === "success" ? "AI Org recorded the request. Discovery and implementation are pending." :
+        `AI Org intake ended with status ${run.conclusion || "unknown"}.`;
+    if (run.status !== "completed") featureTimer = setTimeout(refreshFeature, 8000);
+  } catch (error) {
+    find("feature-status").textContent = error.message;
+  }
+}
+
+find("feature-form").addEventListener("submit", async event => {
+  event.preventDefault();
+  const button = find("feature-submit");
+  const input = find("feature-idea");
+  if (button.disabled) return;
+  button.disabled = true;
+  clearTimeout(featureTimer);
+  find("feature-evidence").hidden = true;
+  find("feature-status").textContent = "Sending the request to AI Org…";
+  try {
+    const result = await api("/api/features", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ idea: input.value }),
+    });
+    featureRun = result.id;
+    sessionStorage.setItem("studio.featureRun", String(result.id));
+    input.value = "";
+    find("feature-evidence").href = result.url;
+    find("feature-evidence").hidden = false;
+    await refreshFeature();
+  } catch (error) {
+    find("feature-status").textContent = error.status >= 500 || !error.status ?
+      "Intake could not be confirmed. Check GitHub Actions before resubmitting." : error.message;
+  } finally {
+    button.disabled = false;
+  }
+});
 
 async function api(path, options) {
   const response = await fetch(path, options);
@@ -16,7 +63,15 @@ async function api(path, options) {
 async function refresh() {
   clearTimeout(checksTimer);
   try {
-    const { run, canRun, login } = await api("/api/quality");
+    const { run, canRun, canSubmitFeature, login } = await api("/api/quality");
+    find("feature").hidden = !canSubmitFeature;
+    if (canSubmitFeature && !featureRun) {
+      const saved = sessionStorage.getItem("studio.featureRun");
+      if (/^[1-9]\d{0,15}$/.test(saved || "")) {
+        featureRun = Number(saved);
+        void refreshFeature();
+      }
+    }
     access.hidden = true;
     find("account").textContent = `Signed in as ${login}`;
     quality.hidden = false;
@@ -41,6 +96,8 @@ async function refresh() {
     if (error.status === 401) {
       access.hidden = false;
       quality.hidden = true;
+      find("feature").hidden = true;
+      clearTimeout(featureTimer);
     }
     const signinError = new URLSearchParams(location.search).get("signin");
     status.textContent = signinError === "denied" ? "This GitHub account has not been approved." : error.message;
