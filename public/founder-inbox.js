@@ -279,7 +279,7 @@
     card.style.cssText = "padding:12px;margin:8px 0;border:1px solid #999;border-radius:8px;white-space:pre-wrap";
 
     const label = document.createElement("strong");
-    const looksLikeMaya = authorType === "Bot" || /github-actions/i.test(author || "") || /^#{1,3}\s*Maya\b/i.test(cleanBody);
+    const looksLikeMaya = /^#{1,3}\s*Maya\b/i.test(cleanBody) || /Maya\s*[—-]\s*AI Product Manager/i.test(cleanBody);
     label.textContent = isFounder ? "You" : (looksLikeMaya ? "Maya · AI Org" : String(author || "AI Org"));
     const message = document.createElement("p");
     message.textContent = cleanBody;
