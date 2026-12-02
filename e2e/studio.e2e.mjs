@@ -442,8 +442,8 @@ try {
     await page.fill("#uBaseBranch", "MM/development"); await page.click("#formUrl button[value=default]");
     await page.waitForFunction(() => document.querySelector("#appFrame").getAttribute("src") === "https://example.com/", null, { timeout: 5000 });
     const saved = JSON.parse(readFileSync(join(home, "products.json"))).products[0];
-    assert.equal(saved.productionUrl, "https://example.com/");
-    assert.equal(saved.baseBranch, "MM/development");
+    assert(saved.productionUrl === "https://example.com/", "production app link persisted");
+    assert(saved.baseBranch === "MM/development", "intended integration branch persisted");
   });
   await check("ST-41", "unverified founder preview hides the iframe and never falls back to production", async () => {
     const boardPath = "**/api/products/parent-plus/board";
