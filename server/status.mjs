@@ -5,20 +5,20 @@
 export const STAGES = [
   { id: "idea", name: "Idea" },
   { id: "contract", name: "Contract" },
-  { id: "approve", name: "Your OK" },
+  { id: "approve", name: "Founder decision" },
   { id: "plan", name: "Plan" },
   { id: "design", name: "Design" },
   { id: "tests", name: "Tests" },
   { id: "build", name: "Build" },
   { id: "qa", name: "QA + review" },
-  { id: "demo", name: "Demo" },
-  { id: "shipped", name: "Shipped" },
+  { id: "demo", name: "Founder test" },
+  { id: "release", name: "Release" },
 ];
 
 // label -> [stage id, who acts, "agent" | "founder" | "loop" | "blocked"]
 const LABEL_STAGE = {
   "ai:discovery": ["contract", "Maya, product manager", "agent"],
-  "ai:founder-decision": ["approve", "You", "founder"],
+  "ai:founder-decision": ["approve", "Founder decision", "founder"],
   "ai:plan": ["plan", "Arjun, AI CPTO", "agent"],
   "ai:lane-a": ["plan", "Kiran, project manager A", "agent"],
   "ai:lane-b": ["plan", "Leela, project manager B", "agent"],
@@ -34,16 +34,15 @@ const LABEL_STAGE = {
   "ai:qa": ["qa", "Quinn, tester", "agent"],
   "ai:review": ["qa", "Rex, reviewer", "agent"],
   "ai:delivery": ["demo", "Loop controller", "loop"],
-  "ai:release-ops": ["demo", "Sam, release operations", "agent"],
-  "ai:release": ["demo", "Sam, release checks", "loop"],
-  "ai:founder-test": ["demo", "You", "founder"],
+  "ai:release-ops": ["release", "Sam, release operations", "agent"],
+  "ai:release": ["release", "Sam, release verification", "loop"],
+  "ai:founder-test": ["demo", "Founder test", "founder_test"],
   "ai:blocked": [null, "Needs a decision", "blocked"],
 };
 // When several labels are present, the later lifecycle stage wins; blocked always wins.
 const ORDER = ["ai:discovery", "ai:founder-decision", "ai:plan", "ai:lane-a", "ai:lane-b", "ai:design",
   "ai:tests", "ai:tests-review", "ai:tests-signoff", "ai:contract", "ai:build", "ai:database",
-  "ai:integration", "ai:fix", "ai:qa", "ai:review", "ai:delivery", "ai:release-ops", "ai:release",
-  "ai:founder-test", "ai:blocked"];
+  "ai:integration", "ai:fix", "ai:qa", "ai:review", "ai:delivery", "ai:founder-test", "ai:release-ops", "ai:release", "ai:blocked"];
 
 // Which AI engine ran (or is running) an agents-workflow job, read from its step names. Never guessed: no match means "Unknown".
 export function toolFromSteps(steps = []) {
@@ -52,8 +51,7 @@ export function toolFromSteps(steps = []) {
   if (/groq/i.test(s.name)) return "Free engine (Groq)";
   if (/nvidia nim/i.test(s.name)) return "Free engine (NVIDIA NIM)";
   if (/free engine/i.test(s.name)) return "Free engine (provider unknown)";
-  if (/codex/i.test(s.name)) return "Codex";
-  if (/claude code/i.test(s.name)) return "Claude Code (GitHub Actions)";
+  if (/codex|claude code/i.test(s.name)) return "Legacy subscription engine (unapproved)";
   return "Unknown";
 }
 
@@ -92,10 +90,10 @@ export function stageOf(labels = []) {
 }
 
 // Builds the board: one row per backlog feature plus any loop item not on the backlog.
-// issues: GitHub issues+PRs (REST shape); runs: workflow runs; previews: { [branch]: url }.
+// issues: GitHub issues+PRs (REST shape); runs: workflow runs; previews: { [exact PR head SHA]: verified URL }.
 export function buildBoard({ backlog = [], issues = [], runs = [], previews = {}, jobs = {}, checks = {}, now = Date.now() }) {
   const rows = new Map();
-  for (const b of backlog) rows.set(b.slug, { slug: b.slug, title: b.title, ref: b.ref, stage: b.done ? "shipped" : "idea", who: b.done ? "Shipped" : "Queued", kind: b.done ? "done" : "queued", items: [] });
+  for (const b of backlog) rows.set(b.slug, { slug: b.slug, title: b.title, ref: b.ref, stage: "idea", who: b.done ? "Backlog marked done (unverified)" : "Queued", kind: b.done ? "reported_done" : "queued", items: [] });
   const loopItems = issues.filter((i) => (i.labels || []).some((l) => String(l.name || l).startsWith("ai:")));
   for (const it of loopItems) {
     const labels = it.labels.map((l) => l.name || l);
@@ -131,15 +129,23 @@ export function buildBoard({ backlog = [], issues = [], runs = [], previews = {}
   // Demo Pack preview: a founder-test PR whose branch has a preview URL.
   let demo = null;
   for (const row of rows.values()) for (const i of row.items) if (i.labels.includes("ai:founder-test") && i.isPR) {
-    const url = previews[i.branch] || previews[`ai/contract-${row.slug}`];
+    const url = previews[i.commit];
     if (url) demo = { feature: row.title, url, number: i.number };
+  }
+  // A founder-test label is not a preview. Require a successful exact-head Preview deployment.
+  for (const row of rows.values()) {
+    const testItems = row.items.filter((item) => item.labels.includes("ai:founder-test"));
+    const hasVerifiedPreview = testItems.some((item) => item.commit && previews[item.commit]);
+    if (testItems.length && !hasVerifiedPreview && row.kind === "founder_test") {
+      Object.assign(row, { who: "Founder-test PR", kind: "preview_pending" });
+    }
   }
   // Tests and deployment per feature: check runs on its pull request, and its preview link.
   for (const row of rows.values()) {
     const pr = row.items.find((i) => i.isPR && i.commit);
     const cs = pr ? checks[pr.commit] || [] : [];
     row.tests = pr && cs.length ? { total: cs.length, passed: cs.filter((c) => c.conclusion === "success").length, failed: cs.filter((c) => ["failure", "cancelled", "timed_out"].includes(c.conclusion)).length, running: cs.filter((c) => c.status !== "completed").length, url: pr.url } : null;
-    row.deploy = row.items.map((i) => previews[i.branch]).find(Boolean) || previews[`ai/contract-${row.slug}`] || null;
+    row.deploy = row.items.map((i) => previews[i.commit]).find(Boolean) || null;
   }
   const list = [...rows.values()];
   const waiting = list.filter((r) => r.kind === "founder");
@@ -147,8 +153,10 @@ export function buildBoard({ backlog = [], issues = [], runs = [], previews = {}
   const decisions = list.flatMap((row) => row.items.filter((item) => item.labels.includes("ai:founder-decision") && !item.labels.includes("ai:blocked")));
   const quality = runs.filter((run) => run.status === "completed" && /quality|checks|qa|acceptance|verif/i.test(run.name || "")).slice(0, 6)
     .map((run) => ({ name: run.name, conclusion: run.conclusion, commit: run.head_sha, url: run.html_url }));
+  const previewPending = list.filter((row) => row.kind === "preview_pending").length;
   const overview = {
     completed: list.filter((row) => row.kind === "done").length,
+    reportedDone: list.filter((row) => row.kind === "reported_done").length,
     blocked: list.filter((row) => row.kind === "blocked").length,
     upcoming: list.filter((row) => row.kind === "queued").length,
     ongoing: list.filter((row) => ["agent", "loop", "founder"].includes(row.kind)).length,
@@ -157,7 +165,7 @@ export function buildBoard({ backlog = [], issues = [], runs = [], previews = {}
   const recent = runs.filter((r) => r.status === "completed" && /AI agents/i.test(r.name || "") && !(r.event === "schedule" && toolFromSteps(jobs[r.id]) === "Unknown")).slice(0, 8).map((r) => ({
     title: r.display_title || r.name, event: r.event, conclusion: r.conclusion, tool: toolFromSteps(jobs[r.id]), at: r.updated_at || r.created_at, url: r.html_url }));
   const idleChecks = runs.filter((r) => r.status === "completed" && r.event === "schedule" && /AI agents/i.test(r.name || "") && toolFromSteps(jobs[r.id]) === "Unknown").length;
-  return { overview, decisions, quality, recent, idleChecks, stages: STAGES, rows: list, working, waiting, demo, next: next ? { slug: next.slug, title: next.title } : null };
+  return { overview, decisions, quality, recent, idleChecks, stages: STAGES, rows: list, working, waiting, demo, previewPending, next: next ? { slug: next.slug, title: next.title } : null };
 }
 
 // Feed lines from recent comments, newest first, in plain language.
@@ -174,7 +182,7 @@ export function feedFrom(comments = [], limit = 8) {
       text = `${agent[1]}: ${rest.slice(0, 140)}${rest.length > 140 ? "…" : ""}`;
     } else if (/^\/(approve|changes|next|stop)/i.test(body)) {
       const cmd = body.match(/^\/(\w+)/)[1].toLowerCase();
-      text = { approve: "You approved", changes: "You asked for changes", next: "You asked for the next feature", stop: "You stopped the item" }[cmd];
+      text = { approve: "Approval command posted", changes: "Change request posted", next: "Next-feature request posted", stop: "Stop command posted" }[cmd];
     } else continue;
     out.push({ actor: c.user?.login || null, at: c.created_at, number: Number(n) || null, text, url: c.html_url });
     if (out.length >= limit) break;

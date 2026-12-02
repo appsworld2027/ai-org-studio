@@ -26,7 +26,7 @@
     "founders": [
       "appsworld2027"
     ],
-    "approvalRule": "Founder approval required before merge or deployment."
+    "approvalRule": "No routine task-level approvals. Founders approve material strategy, new spend, destructive or privacy/security risks, and general-user release. Routine reversible work and parent-branch integration proceed under the canonical charter, actual repository protections, independent checks and the Zero Unmerged Branch Policy. No silence-as-approval."
   },
   "executionPolicy": {
     "enabled": true,

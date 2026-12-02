@@ -1,4 +1,5 @@
-// Codex as a chat engine: the official `codex app-server` (JSON-RPC over stdio), OpenAI's documented way for apps to
+// Legacy Codex adapter retained for isolated fake E2E compatibility only; never launch a real subscription CLI.
+import { legacyEnginesEnabled } from "../legacy-engine-policy.mjs";
 // drive Codex. Runs with the user's own ChatGPT login (stored by Codex in ~/.codex; the Studio never reads it).
 import { spawn } from "node:child_process";
 import { describeTool, describeCommand, describeMcp } from "./describe.mjs";
@@ -126,7 +127,8 @@ export function turnMode(mode = "ask", writableRoots = []) {
 }
 export const ASK_FIRST = "SAFETY MODE: you are in a read-only sandbox. Reading needs no permission. The network is available for reading (gh, curl, web). If a command needs to change files (including git commit/push, npm install), run it with escalated permissions so the user gets an Allow button. Never conclude that a sign-in (GitHub, npm, etc.) is broken just because the sandbox blocked the network.";
 export const PLAN_ONLY = "PLAN MODE: the user wants a plan only. Read and research as needed, but do not change any file or run anything that changes state. End with a short numbered plan and ask whether to go ahead.";
-export function startCodex({ bin = "codex", cwd, env, model, effort, rules, threadId, extraConfig = [], mode = "ask", extraDirs = [], emit, onExit }) {
+export function startCodex({ bin, cwd, env, model, effort, rules, threadId, extraConfig = [], mode = "ask", extraDirs = [], emit, onExit }) {
+  if (!legacyEnginesEnabled(process.env)) throw new Error("Legacy Codex adapter is disabled outside isolated fake E2E tests.");
   const args = ["app-server", ...extraConfig.flatMap((c) => ["-c", c])];
   const p = spawn(bin, args, { cwd, env, stdio: ["pipe", "pipe", "pipe"] });
   const state = { items: {}, turnId: null, threadId: null, pendingReq: {}, stderr: "" };

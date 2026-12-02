@@ -1,4 +1,4 @@
-// Studio chats powered by Claude Code or Codex (their official programs in structured mode).
+// Legacy Claude/Codex chat adapter harness; normal Studio runtime blocks these routes. E2E uses fake executables only.
 // One running program per conversation, kept alive between messages; transcript saved for reloads.
 import { startClaude } from "./engines/claude.mjs";
 import { startCodex } from "./engines/codex.mjs";

@@ -1,18 +1,20 @@
 // Feedback & Correction Workflow — Studio ↔ AI Org integration
 // Pure logic + GitHub API calls for the founder review inbox and correction tracking
 
-import { ghJson, gh } from "./utils.mjs";
+import { ghJson } from "./utils.mjs";
 
 export const FEEDBACK_STATES = {
   DELIVERED: "delivered",           // ai:delivery label present
-  FEEDBACK_GIVEN: "feedback_given", // founder posted /changes or /discuss
-  FIX_IN_PROGRESS: "fix_in_progress", // ai:fix issue exists, Dev working
-  QA_IN_PROGRESS: "qa_in_progress",   // ai:qa label, Quinn testing
-  REVIEW_IN_PROGRESS: "review_in_progress", // ai:review label, Rex reviewing
-  READY_FOR_TEST: "ready_for_test",   // ai:founder-test PR open, preview available
-  ACCEPTED: "accepted",               // founder posted /approve
-  SHIPPED: "shipped",                 // merged to main
+  FEEDBACK_GIVEN: "feedback_given", // feedback command observed; actor and worker are not verified
+  FIX_IN_PROGRESS: "fix_in_progress", // ai:fix issue exists; execution is not verified
+  QA_IN_PROGRESS: "qa_in_progress",   // ai:qa label; QA run is not verified
+  REVIEW_IN_PROGRESS: "review_in_progress", // ai:review label; independent verdict is not verified
+  READY_FOR_TEST: "ready_for_test",   // successful exact-head Preview deployment is available
+  ACCEPTED: "accepted",               // approval comment observed; merge/release is separate
+  MERGED: "merged",                   // PR merged into its target; release is separate
   BLOCKED: "blocked",                 // ai:blocked label
+  PREVIEW_PENDING: "preview_pending", // founder-test PR exists but no verified preview deployment
+  CLOSED_UNVERIFIED: "closed_unverified", // issue or PR closed; merge/integration not established
 };
 
 function slugOf(title = "") {
@@ -22,8 +24,8 @@ function slugOf(title = "") {
 async function getRepoData(p) {
   const R = `repos/${p.repo}`;
   const [issues, pulls, comments] = await Promise.all([
-    ghJson(`${R}/issues?state=open&per_page=100&labels=ai:delivery`),
-    ghJson(`${R}/pulls?state=open&per_page=100`),
+    ghJson(`${R}/issues?state=all&per_page=100&labels=ai:delivery`),
+    ghJson(`${R}/pulls?state=all&per_page=100`),
     ghJson(`${R}/issues/comments?sort=created&direction=desc&per_page=100`),
   ]);
   return { issues, pulls, comments };
@@ -39,57 +41,74 @@ function parseFounderCommand(body = "") {
   return null;
 }
 
-function findPreviewUrl(pulls, branch) {
-  // Look for deployment status on the PR's head commit
-  // This is a simplified version; real implementation checks deployments API
-  return null; // Will be populated from board data
+export async function findPreviewUrl(repo, pr, getJson = ghJson) {
+  const sha = pr?.head?.sha;
+  if (!sha) return null;
+  const safeHttps = (value) => {
+    try {
+      const url = new URL(value);
+      return url.protocol === "https:" && !!url.hostname && !url.username && !url.password;
+    } catch { return false; }
+  };
+  try {
+    const deployments = await getJson(`repos/${repo}/deployments?sha=${encodeURIComponent(sha)}&per_page=10`);
+    for (const deployment of Array.isArray(deployments) ? deployments.slice(0, 10) : []) {
+      if (!/preview/i.test(String(deployment.environment || "")) || deployment.sha !== sha || !Number.isSafeInteger(deployment.id)) continue;
+      const statuses = await getJson(`repos/${repo}/deployments/${deployment.id}/statuses?per_page=10`);
+      const success = (Array.isArray(statuses) ? statuses : []).find(status =>
+        status.state === "success" && safeHttps(status.environment_url)
+      );
+      if (success) return success.environment_url;
+    }
+  } catch { /* absence or inaccessible deployment evidence means no verified preview */ }
+  return null;
 }
 
-function getQASummary(comments, issueNumber) {
+export function getQASummary(comments, issueNumber) {
   const qaComments = comments.filter(c => {
     const body = c.body || "";
     return c.issue_url?.includes(`/issues/${issueNumber}`) &&
            (body.includes("QA") || body.includes("Quinn") || body.includes("ai-org:qa"));
   });
-  if (!qaComments.length) return { status: "unknown", summary: "No QA evidence yet", details: [] };
-  const latest = qaComments[0];
-  const passed = (latest.body.match(/passed[:\s]+(\d+)/i) || [])[1];
-  const failed = (latest.body.match(/failed[:\s]+(\d+)/i) || [])[1];
+  if (!qaComments.length) return { status: "unknown", verified: false, summary: "No QA report found", details: [] };
+  const latest = [...qaComments].sort((a, b) => new Date(b.created_at || 0) - new Date(a.created_at || 0))[0];
   return {
-    status: failed && +failed > 0 ? "failed" : passed ? "passed" : "unknown",
-    summary: latest.body.slice(0, 200),
+    status: "reported",
+    verified: false,
+    summary: "A QA-related comment exists. Studio has not verified an independent receipt bound to the exact candidate revision.",
+    reportedText: latest.body.slice(0, 200),
     details: qaComments.map(c => ({ at: c.created_at, by: c.user?.login, text: c.body.slice(0, 300) }))
   };
 }
 
-function getReviewVerdict(comments, issueNumber) {
+export function getReviewVerdict(comments, issueNumber) {
   const reviewComments = comments.filter(c => {
     const body = c.body || "";
     return c.issue_url?.includes(`/issues/${issueNumber}`) &&
            (body.includes("Verdict") || body.includes("Rex") || body.includes("ai-org:review"));
   });
-  if (!reviewComments.length) return { verdict: "pending", summary: "No review yet" };
-  const latest = reviewComments[0];
-  const verdict = latest.body.includes("APPROVE") ? "approve" :
-                  latest.body.includes("REQUEST_CHANGES") ? "request_changes" : "comment";
-  return { verdict, summary: latest.body.slice(0, 200), at: latest.created_at, by: latest.user?.login };
+  if (!reviewComments.length) return { verdict: "pending", verified: false, summary: "No review report found" };
+  const latest = [...reviewComments].sort((a, b) => new Date(b.created_at || 0) - new Date(a.created_at || 0))[0];
+  return {
+    verdict: "reported",
+    verified: false,
+    summary: "A review-related comment exists. Studio has not verified reviewer independence, exact commit binding or a canonical review receipt.",
+    reportedText: latest.body.slice(0, 200),
+    at: latest.created_at,
+    by: latest.user?.login
+  };
 }
 
 export async function feedbackInbox(p) {
   const { issues, comments } = await getRepoData(p);
   const inbox = [];
 
-  for (const issue of issues) {
+  for (const issue of issues.filter(item => item.state === "open" && !item.pull_request)) {
     const labels = issue.labels.map(l => l.name);
     const slug = slugOf(issue.title);
-    const isPR = !!issue.pull_request;
-    const previewUrl = isPR ? `https://github.com/${p.repo}/pull/${issue.number}` : null;
-
-    // Get QA and review evidence from comments
+    const previewUrl = null;
     const qa = getQASummary(comments, issue.number);
     const review = getReviewVerdict(comments, issue.number);
-
-    // Check for founder feedback already given
     const founderFeedback = comments.find(c =>
       c.issue_url?.includes(`/issues/${issue.number}`) &&
       parseFounderCommand(c.body)
@@ -101,9 +120,10 @@ export async function feedbackInbox(p) {
       slug,
       state: founderFeedback ? FEEDBACK_STATES.FEEDBACK_GIVEN : FEEDBACK_STATES.DELIVERED,
       previewUrl,
+      pullRequestUrl: null,
       qa,
       review,
-      founderFeedback: founderFeedback ? { type: parseFounderCommand(founderFeedback.body).type, text: parseFounderCommand(founderFeedback.body).text, at: founderFeedback.created_at } : null,
+      founderFeedback: founderFeedback ? { type: parseFounderCommand(founderFeedback.body).type, text: parseFounderCommand(founderFeedback.body).text, at: founderFeedback.created_at, by: founderFeedback.user?.login } : null,
       labels,
       updatedAt: issue.updated_at,
       url: issue.html_url,
@@ -117,8 +137,7 @@ export async function feedbackDeliveries(p) {
   const { issues, pulls, comments } = await getRepoData(p);
   const allDeliveries = [];
 
-  // Issues with ai:delivery label
-  for (const issue of issues) {
+  for (const issue of issues.filter(item => !item.pull_request)) {
     const labels = issue.labels.map(l => l.name);
     const slug = slugOf(issue.title);
     const qa = getQASummary(comments, issue.number);
@@ -133,32 +152,34 @@ export async function feedbackDeliveries(p) {
       title: issue.title.replace(/\s*\[[a-z0-9-]+\]\s*$/, ""),
       slug,
       type: "issue",
-      state: founderFeedback ? FEEDBACK_STATES.FEEDBACK_GIVEN : FEEDBACK_STATES.DELIVERED,
+      state: issue.state === "closed" ? FEEDBACK_STATES.CLOSED_UNVERIFIED : founderFeedback ? FEEDBACK_STATES.FEEDBACK_GIVEN : FEEDBACK_STATES.DELIVERED,
       previewUrl: null,
+      pullRequestUrl: null,
       qa,
       review,
-      founderFeedback: founderFeedback ? { type: parseFounderCommand(founderFeedback.body).type, text: parseFounderCommand(founderFeedback.body).text, at: founderFeedback.created_at } : null,
+      founderFeedback: founderFeedback ? { type: parseFounderCommand(founderFeedback.body).type, text: parseFounderCommand(founderFeedback.body).text, at: founderFeedback.created_at, by: founderFeedback.user?.login } : null,
       labels,
       updatedAt: issue.updated_at,
       url: issue.html_url,
     });
   }
 
-  // PRs with ai:founder-test label (ready for test)
   const testPRs = pulls.filter(pr => pr.labels.some(l => l.name === "ai:founder-test"));
   for (const pr of testPRs) {
     const labels = pr.labels.map(l => l.name);
     const slug = slugOf(pr.title);
     const qa = getQASummary(comments, pr.number);
     const review = getReviewVerdict(comments, pr.number);
+    const previewUrl = await findPreviewUrl(p.repo, pr);
 
     allDeliveries.push({
       id: pr.number,
       title: pr.title.replace(/\s*\[[a-z0-9-]+\]\s*$/, ""),
       slug,
       type: "pr",
-      state: FEEDBACK_STATES.READY_FOR_TEST,
-      previewUrl: `https://github.com/${p.repo}/pull/${pr.number}`,
+      state: pr.merged_at ? FEEDBACK_STATES.MERGED : pr.state === "closed" ? FEEDBACK_STATES.CLOSED_UNVERIFIED : previewUrl ? FEEDBACK_STATES.READY_FOR_TEST : FEEDBACK_STATES.PREVIEW_PENDING,
+      previewUrl,
+      pullRequestUrl: pr.html_url,
       qa,
       review,
       founderFeedback: null,
@@ -179,6 +200,8 @@ export async function feedbackDeliveryDetail(p, number) {
   ]);
 
   if (!issue) return { error: "Not found" };
+  const pr = issue.pull_request ? await ghJson(`${R}/pulls/${number}`).catch(() => null) : null;
+  const previewUrl = pr ? await findPreviewUrl(p.repo, pr) : null;
 
   const labels = issue.labels.map(l => l.name);
   const slug = slugOf(issue.title);
@@ -193,10 +216,15 @@ export async function feedbackDeliveryDetail(p, number) {
     title: issue.title.replace(/\s*\[[a-z0-9-]+\]\s*$/, ""),
     slug,
     body: issue.body,
-    state: labels.includes("ai:founder-test") ? FEEDBACK_STATES.READY_FOR_TEST :
+    state: pr?.merged_at ? FEEDBACK_STATES.MERGED : (pr?.state === "closed" || (!pr && issue.state === "closed")) ? FEEDBACK_STATES.CLOSED_UNVERIFIED :
+           labels.includes("ai:founder-test") ? previewUrl ? FEEDBACK_STATES.READY_FOR_TEST : FEEDBACK_STATES.PREVIEW_PENDING :
            labels.includes("ai:blocked") ? FEEDBACK_STATES.BLOCKED :
            feedbackComments.length ? FEEDBACK_STATES.FEEDBACK_GIVEN : FEEDBACK_STATES.DELIVERED,
     labels,
+    previewUrl,
+    pullRequestUrl: pr?.html_url || (issue.pull_request ? issue.html_url : null),
+    feedbackActionsEnabled: false,
+    feedbackActionReason: "Feedback submission is paused until Studio can create and observe a canonical AI Org correction task. No worker dispatch is verified.",
     qa,
     review,
     feedbackHistory: feedbackComments.map(c => ({
@@ -210,45 +238,6 @@ export async function feedbackDeliveryDetail(p, number) {
     allComments: comments.map(c => ({ body: c.body, at: c.created_at, by: c.user?.login })),
     url: issue.html_url,
   };
-}
-
-export async function feedbackSubmit(p, { deliveryId, type, text, attachments = [] }) {
-  const R = `repos/${p.repo}`;
-
-  // Validate command type
-  if (!["approve", "changes", "discuss"].includes(type)) {
-    return { error: "Invalid feedback type. Use approve, changes, or discuss." };
-  }
-
-  // Post comment as founder (using gh CLI which uses founder's auth)
-  const command = `/${type} ${text || ""}`.trim();
-  try {
-    await gh(["issue", "comment", String(deliveryId), "--body", command, "--repo", p.repo]);
-  } catch (e) {
-    return { error: `Failed to post feedback: ${e.message}` };
-  }
-
-  // If changes/discuss, also trigger Maya to create ai:fix issue
-  if (["changes", "discuss"].includes(type)) {
-    // Get delivery details to extract slug
-    const delivery = await feedbackDeliveryDetail(p, deliveryId);
-    if (delivery.slug) {
-      // Create ai:fix issue via Maya (this would be done by the AI Org loop)
-      // For now, we return info for the founder to know what happens next
-      return {
-        ok: true,
-        message: "Feedback posted. Maya will create an ai:fix issue with your feedback.",
-        nextStep: "Maya interprets feedback → creates structured fix task → assigns Dev",
-        slug: delivery.slug
-      };
-    }
-  }
-
-  if (type === "approve") {
-    return { ok: true, message: "Approved! Feature will be merged to main.", nextStep: "Sam merges to main → shipped" };
-  }
-
-  return { ok: true };
 }
 
 export async function feedbackFixes(p) {
@@ -275,7 +264,7 @@ export async function feedbackFixes(p) {
     let state = FEEDBACK_STATES.FIX_IN_PROGRESS;
     if (labels.includes("ai:qa")) state = FEEDBACK_STATES.QA_IN_PROGRESS;
     else if (labels.includes("ai:review")) state = FEEDBACK_STATES.REVIEW_IN_PROGRESS;
-    else if (labels.includes("ai:founder-test")) state = FEEDBACK_STATES.READY_FOR_TEST;
+    else if (labels.includes("ai:founder-test")) state = FEEDBACK_STATES.PREVIEW_PENDING;
     else if (labels.includes("ai:blocked")) state = FEEDBACK_STATES.BLOCKED;
 
     fixes.push({
@@ -318,7 +307,7 @@ export async function feedbackFixDetail(p, number) {
   let state = FEEDBACK_STATES.FIX_IN_PROGRESS;
   if (labels.includes("ai:qa")) state = FEEDBACK_STATES.QA_IN_PROGRESS;
   else if (labels.includes("ai:review")) state = FEEDBACK_STATES.REVIEW_IN_PROGRESS;
-  else if (labels.includes("ai:founder-test")) state = FEEDBACK_STATES.READY_FOR_TEST;
+  else if (labels.includes("ai:founder-test")) state = FEEDBACK_STATES.PREVIEW_PENDING;
   else if (labels.includes("ai:blocked")) state = FEEDBACK_STATES.BLOCKED;
 
   return {
@@ -370,6 +359,8 @@ export async function feedbackConflicts(p) {
           slug: slugOf(issue.title),
           feedbacks: changes,
           detectedAt: new Date().toISOString(),
+          verified: false,
+          method: "keyword heuristic; requires founder/PM confirmation",
         });
       }
     }
@@ -378,16 +369,9 @@ export async function feedbackConflicts(p) {
   return { conflicts };
 }
 
-export async function feedbackUsage(p) {
-  // Model usage per agent for feedback workflow
-  // This would integrate with usage.mjs ledger
+export async function feedbackUsage() {
   return {
-    note: "Model usage tracking integrated with Studio's usage ledger. See /api/products/:id/usage",
-    agents: [
-      { name: "Maya", role: "Feedback interpretation", model: "TBD", tokensIn: 0, tokensOut: 0, cost: 0 },
-      { name: "Dev", role: "Fix implementation", model: "TBD", tokensIn: 0, tokensOut: 0, cost: 0 },
-      { name: "Quinn", role: "QA verification", model: "TBD", tokensIn: 0, tokensOut: 0, cost: 0 },
-      { name: "Rex", role: "Code review", model: "TBD", tokensIn: 0, tokensOut: 0, cost: 0 },
-    ]
+    note: "Per-agent feedback-workflow usage is not separately verified or attributed. No zero-cost or zero-token values are fabricated; use the Agent and model consumption panel for available aggregate records.",
+    agents: []
   };
 }

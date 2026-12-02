@@ -27,6 +27,7 @@ test("slugOf reads issue titles and loop branch names", () => {
 test("stageOf maps all routed AI Org roles to the founder lifecycle", () => {
   assert.deepEqual(stageOf(["ai:discovery"]), { label: "ai:discovery", stage: "contract", who: "Maya, product manager", kind: "agent" });
   assert.equal(stageOf(["ai:founder-decision"]).kind, "founder");
+  assert.deepEqual(stageOf(["ai:founder-test"]), { label: "ai:founder-test", stage: "demo", who: "Founder test", kind: "founder_test" });
   assert.deepEqual(stageOf(["ai:plan"]), { label: "ai:plan", stage: "plan", who: "Arjun, AI CPTO", kind: "agent" });
   assert.equal(stageOf(["ai:lane-a"]).who, "Kiran, project manager A");
   assert.equal(stageOf(["ai:lane-b"]).who, "Leela, project manager B");
@@ -37,6 +38,7 @@ test("stageOf maps all routed AI Org roles to the founder lifecycle", () => {
   assert.equal(stageOf(["ai:integration"]).who, "Ravi, integration specialist");
   assert.equal(stageOf(["ai:release-ops"]).who, "Sam, release operations");
   assert.equal(stageOf(["ai:delivery", "ai:release"]).label, "ai:release");
+  assert.equal(stageOf(["ai:release"]).stage, "release");
   assert.equal(stageOf(["ai:release", "ai:blocked"]).kind, "blocked");
   assert.equal(stageOf(["bug"]), null);
 });
@@ -44,7 +46,7 @@ test("buildBoard: backlog rows, the live item's stage, waiting-for-you, next ite
   const b = buildBoard({ backlog: parseBacklog(BACKLOG), issues: [issue(42, "Discovery: Overdue fees [needs-you-fees-overdue]", ["ai:founder-decision"])], runs: [] });
   const row = b.rows.find((r) => r.slug === "needs-you-fees-overdue");
   assert.equal(row.stage, "approve"); assert.equal(row.kind, "founder");
-  assert.equal(b.rows.find((r) => r.slug === "coach-needs-you").kind, "done");
+  assert.equal(b.rows.find((r) => r.slug === "coach-needs-you").kind, "reported_done");
   assert.equal(b.waiting.length, 1);
   assert.equal(b.next.slug, "parent-quick-signals");
   assert.equal(b.working.length, 0);
@@ -55,7 +57,7 @@ test("buildBoard: furthest item wins (contract PR at release beats the discovery
     issue(50, "Contract: Overdue fees", ["ai:delivery", "ai:release"], { pull_request: {}, branch: "ai/contract-needs-you-fees-overdue" }),
   ], runs: [] });
   const row = b.rows.find((r) => r.slug === "needs-you-fees-overdue");
-  assert.equal(row.stage, "demo"); assert.equal(row.kind, "loop"); assert.equal(row.items.length, 2);
+  assert.equal(row.stage, "release"); assert.equal(row.kind, "loop"); assert.equal(row.items.length, 2);
 });
 test("buildBoard: non-backlog loop items get their own row (e.g. a QA-lab fix)", () => {
   const b = buildBoard({ backlog: [], issues: [issue(43, "QA lab nightly: failing checks", ["ai:fix"])], runs: [] });
@@ -73,11 +75,20 @@ test("buildBoard: a running agent run is attributed to the item it works on", ()
   assert.equal(b.working.length, 2);
 });
 test("buildBoard: Demo Pack preview is picked up from a founder-test PR", () => {
-  const b = buildBoard({ backlog: parseBacklog(BACKLOG), issues: [issue(50, "Contract: Overdue fees", ["ai:delivery", "ai:founder-test"], { pull_request: {}, branch: "ai/contract-needs-you-fees-overdue" })],
-    previews: { "ai/contract-needs-you-fees-overdue": "https://pp-git-x.vercel.app" } });
+  const b = buildBoard({ backlog: parseBacklog(BACKLOG), issues: [issue(50, "Contract: Overdue fees", ["ai:delivery", "ai:founder-test"], { pull_request: {}, branch: "ai/contract-needs-you-fees-overdue", head: { sha: "abc" } })],
+    previews: { abc: "https://pp-git-x.vercel.app" } });
   assert.deepEqual(b.demo, { feature: "Overdue fees in Needs you", url: "https://pp-git-x.vercel.app", number: 50 });
+  assert.equal(b.rows.find((r) => r.slug === "needs-you-fees-overdue").kind, "founder_test");
   assert.deepEqual(appTarget({ productionUrl: "https://prod", demo: b.demo }), { kind: "preview", url: "https://pp-git-x.vercel.app", label: "Preview: Overdue fees in Needs you" });
 });
+test("founder-test label without an exact-SHA preview remains pending", () => {
+  const b = buildBoard({ issues: [issue(51, "Feature [feature]", ["ai:founder-test"], { pull_request: {}, branch: "feature-branch", head: { sha: "abc" } })],
+    previews: { "feature-branch": "https://stale.vercel.app" } });
+  assert.equal(b.demo, null);
+  assert.equal(b.previewPending, 1);
+  assert.equal(b.rows[0].kind, "preview_pending");
+});
+
 test("appTarget: production when no demo, none when no Vercel (prototype only)", () => {
   assert.equal(appTarget({ productionUrl: "https://prod" }).kind, "production");
   assert.equal(appTarget({}).kind, "none");
@@ -87,7 +98,7 @@ test("feedFrom: agent and founder lines in plain words; Vercel bot noise dropped
   assert.ok(f.length >= 4);
   assert.ok(f.every((x) => !/\[vc\]/.test(x.text)));
   assert.ok(f.some((x) => x.text.startsWith("Kiran:")));
-  assert.ok(f.some((x) => x.text === "You approved"));
+  assert.ok(f.some((x) => x.text === "Approval command posted"));
   assert.ok(f.every((x) => x.text.length <= 160));
 });
 test("real snapshot of Parent Plus (23 Nov) renders a sensible board", () => {
@@ -97,7 +108,7 @@ test("real snapshot of Parent Plus (23 Nov) renders a sensible board", () => {
   const fees = b.rows.find((r) => r.slug === "needs-you-fees-overdue");
   assert.equal(fees.stage, "tests"); assert.equal(fees.who, "Quinn, test author");
   assert.ok(b.rows.some((r) => /QA lab nightly/.test(r.title) && r.kind === "agent"));
-  assert.equal(b.rows.find((r) => r.slug === "coach-needs-you").kind, "done");
+  assert.equal(b.rows.find((r) => r.slug === "coach-needs-you").kind, "reported_done");
   assert.ok(b.working.length >= 1);
   // The 23-Nov run was dispatched by the loop with a generic title; two agents were busy, so it must not guess.
   assert.equal(b.working[0].who, "An AI agent"); assert.match(b.working[0].what, /Quinn.*Dev|Dev.*Quinn/);
@@ -115,7 +126,7 @@ test("founder overview reports observed delivery and exact workflow evidence", (
       { name: "Quality", status: "in_progress" },
     ],
   });
-  assert.deepEqual(result.overview, { completed: 1, ongoing: 1, blocked: 1, upcoming: 1 });
+  assert.deepEqual(result.overview, { completed: 0, reportedDone: 1, ongoing: 1, blocked: 1, upcoming: 1 });
   assert.deepEqual(result.decisions.map(({ number, assignees }) => [number, assignees]), [[1, ["owner"]]]);
   assert.deepEqual(result.quality, [{ name: "Quality", conclusion: "failure", commit: "abc", url: "https://example.test/1" }]);
 });
@@ -126,7 +137,7 @@ test("toolFromSteps identifies the actual free provider before adapter/CLI names
     { name: "Run agent with the free Groq model (Claude Code CLI via FCC)", status: "completed", conclusion: "success" },
     { name: "Run agent with Codex (experimental)", conclusion: "skipped" }]), "Free engine (Groq)");
   assert.equal(toolFromSteps([{ name: "Run agent with the free engine (Claude Code via FCC + NVIDIA NIM)", status: "completed", conclusion: "success" }]), "Free engine (NVIDIA NIM)");
-  assert.equal(toolFromSteps([{ name: "Run agent with Codex (experimental)", status: "in_progress" }]), "Codex");
+  assert.equal(toolFromSteps([{ name: "Run agent with Codex (experimental)", status: "in_progress" }]), "Legacy subscription engine (unapproved)");
   assert.equal(toolFromSteps([]), "Unknown");
 });
 
@@ -144,7 +155,7 @@ test("rosterFrom: shows who works on what, who is idle, and the last tagged acti
 });
 test("buildBoard: tests and deployment per feature", () => {
   const issues = [{ number: 9, title: "Fees [fees]", html_url: "https://i", labels: [{ name: "ai:review" }], pull_request: {}, branch: "ai/build-fees", head: { sha: "abc" } }];
-  const b = buildBoard({ issues, previews: { "ai/build-fees": "https://pp.vercel.app" }, checks: { abc: [{ name: "q", status: "completed", conclusion: "success" }, { name: "a", status: "completed", conclusion: "failure" }] } });
+  const b = buildBoard({ issues, previews: { abc: "https://pp.vercel.app" }, checks: { abc: [{ name: "q", status: "completed", conclusion: "success" }, { name: "a", status: "completed", conclusion: "failure" }] } });
   const row = b.rows[0];
   assert.deepEqual([row.tests.passed, row.tests.total, row.tests.failed], [1, 2, 1]);
   assert.equal(row.deploy, "https://pp.vercel.app");

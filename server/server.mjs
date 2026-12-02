@@ -16,7 +16,7 @@ import { makeLedger, summarize } from "./usage.mjs";
 import { makeWorkerUsage } from "./worker-usage.mjs";
 import { makeFounderQuality } from "./founder-quality.mjs";
 import { makeQualificationReader } from "./role-qualification.mjs";
-import { feedbackInbox, feedbackDeliveries, feedbackDeliveryDetail, feedbackSubmit, feedbackFixes, feedbackFixDetail, feedbackConflicts, feedbackUsage } from "./feedback.mjs";
+import { feedbackInbox, feedbackDeliveries, feedbackDeliveryDetail, feedbackFixes, feedbackFixDetail, feedbackConflicts, feedbackUsage } from "./feedback.mjs";
 import { makeStore, expand, repoOf, validUrl, HOME } from "./store.mjs";
 import { PROVIDERS, publicProviders, sortModels } from "./providers.mjs";
 import { providerAllowed, modelAllowed, validProvider, validModel, planEnv, scrubPaidEnv, BLOCKED } from "./billing.mjs";
@@ -39,6 +39,7 @@ import { UPLOAD_DIR, UPLOAD_MAX, safeUploadName, readRaw, ensureIgnored, pruneUp
 import { publicUrl, platform } from "./platform.mjs";
 import { ENGINE_MODELS, plan as teamPlanFor, parseAgent, canonicalWorkerModelAvailability } from "./team.mjs";
 import { readWorkerPolicy, workerPolicyNote } from "./worker-policy.mjs";
+import { legacyEnginesEnabled } from "./legacy-engine-policy.mjs";
 
 scrubPaidEnv();
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -167,13 +168,18 @@ async function loadBoard(p) {
   for (const i of issues) if (i.pull_request && prBy[i.number]) Object.assign(i, { branch: prBy[i.number].head.ref, head: prBy[i.number].head });
   const backlog = backlogFile?.content ? parseBacklog(Buffer.from(backlogFile.content, "base64").toString("utf8")) : [];
   const previews = {};
+  const safePreviewUrl = (value) => {
+    try { const u = new URL(value); return u.protocol === "https:" && !!u.hostname && !u.username && !u.password; }
+    catch { return false; }
+  };
   for (const i of issues.filter((x) => x.pull_request && x.labels.some((l) => l.name === "ai:founder-test") && x.head?.sha)) {
     try {
       for (const d of (await ghJson(`${R}/deployments?sha=${i.head.sha}&per_page=5`)) || []) {
-        const st = ((await ghJson(`${R}/deployments/${d.id}/statuses?per_page=5`)) || []).find((s) => s.state === "success" && s.environment_url);
-        if (st) { previews[i.branch] = st.environment_url; break; }
+        if (d.sha !== i.head.sha || !/preview/i.test(String(d.environment || "")) || !Number.isSafeInteger(d.id)) continue;
+        const st = ((await ghJson(`${R}/deployments/${d.id}/statuses?per_page=5`)) || []).find((s) => s.state === "success" && safePreviewUrl(s.environment_url));
+        if (st) { previews[i.head.sha] = st.environment_url; break; }
       }
-    } catch { /* no preview yet */ }
+    } catch { /* no exact-candidate Preview evidence yet */ }
   }
   const wr = runs?.workflow_runs || [], agentRuns = wr.filter(isAgentEvidenceRun).slice(0, 8), jobs = {}, jobDetails = {};
   await Promise.all(agentRuns.map(async (r) => { try { jobDetails[r.id] = ((await ghJson(`${R}/actions/runs/${r.id}/jobs`))?.jobs || []); jobs[r.id] = jobDetails[r.id].flatMap((j) => j.steps || []); } catch { /* tool stays Unknown */ } }));
@@ -201,10 +207,12 @@ function prototype(p, name) {
 }
 
 // ---------- legacy local terminal engines: separate from canonical AI Org execution ----------
-const TERMINAL = {
-  claude: { name: "Claude Code", cmd: process.env.STUDIO_CMD_CLAUDE || `bash ${join(ROOT, "bin/engine.sh")} claude` },
-  codex: { name: "Codex", cmd: process.env.STUDIO_CMD_CODEX || `bash ${join(ROOT, "bin/engine.sh")} codex` },
-};
+const LEGACY_ENGINES_ENABLED = legacyEnginesEnabled(process.env);
+const LEGACY_ENGINE_DISABLED = "Legacy Claude/Codex subscription adapters are disabled. Studio uses the free-only canonical AI Org route; local helper choices are advisory only.";
+const TERMINAL = LEGACY_ENGINES_ENABLED ? {
+  claude: { name: "Claude Code (test fixture)", cmd: process.env.STUDIO_CMD_CLAUDE || `bash ${join(ROOT, "e2e/fake/claude")}` },
+  codex: { name: "Codex (test fixture)", cmd: process.env.STUDIO_CMD_CODEX || `bash ${join(ROOT, "e2e/fake/codex")}` },
+} : {};
 const sessions = new Map(); // `${product}:${engine}` -> { term, buf, clients, exited }
 const MAX_BUF = 400_000;
 // Model / effort chosen above the Claude Code or Codex screen (per product + engine), applied on (re)start.
@@ -334,11 +342,11 @@ async function chatTurn(p, chatId, text, auto, effort, wsEmit) {
   }
 }
 
-// ---------- Claude Code / Codex chats (official programs in structured mode, the user's own login) ----------
+// ---------- legacy engine compatibility harness (fake executables only; normal runtime is hard-disabled) ----------
 const TOOLS_BIN = join(HOME, ".ai-org-studio/tools/node_modules/.bin");
 // GH_NO_UPDATE_NOTIFIER: gh inside Codex's read-only sandbox must not try to write its update-check file.
 const ENGINE_ENV = { ...planEnv(), PATH: `${TOOLS_BIN}:${process.env.PATH}`, GH_NO_UPDATE_NOTIFIER: "1", GH_PROMPT_DISABLED: "1" };
-const BINS = { claude: process.env.STUDIO_CLAUDE_BIN || "claude", codex: process.env.STUDIO_CODEX_BIN || "codex" };
+const BINS = { claude: process.env.STUDIO_CLAUDE_BIN || join(ROOT, "e2e/fake/claude"), codex: process.env.STUDIO_CODEX_BIN || join(ROOT, "e2e/fake/codex") };
 const CODEX_CONFIG = (process.env.STUDIO_CODEX_CONFIG || "").split("\n").filter(Boolean);   // tests point Codex at a stand-in model server
 // Every chat starts with: the Studio rules + the Garage rules + the shared memory pack (same for every AI and login).
 const memoryBlock = (p) => { if (!garage.ready()) return ""; garage.ensureProduct(p); const m = garage.memoryPack(p); return `${garage.rules(p)}\n\n## What happened before (shared by every AI and login — read it before you start)\n${m}`; };
@@ -420,6 +428,10 @@ const server = http.createServer(async (req, res) => {
     }
     if (!cookieOk(req)) return send(res, 401, "This Studio is private. Open it with the link printed when it started (bash ~/ai-org-studio/bin/studio.sh).");
     if (req.method !== "GET" && !originOk(req)) return json(res, 403, { error: "Blocked: request did not come from the Studio page." });
+    if (!LEGACY_ENGINES_ENABLED && (
+      /^\/api\/engines\/(?:claude|codex)\//.test(path) ||
+      /^\/api\/products\/[a-z0-9-]+\/terminal\/(?:claude|codex)$/.test(path)
+    )) return json(res, 403, { error: LEGACY_ENGINE_DISABLED });
     if (STATIC[path]) { const f = join(ROOT, STATIC[path]); return send(res, 200, readFileSync(f), TYPES[extname(f)] || "application/octet-stream"); }
 
 
@@ -604,6 +616,7 @@ if (req.method === "GET") {
       }
     }
     if ((m = path.match(/^\/api\/products\/([a-z0-9-]+)\/terminal\/(claude|codex)$/))) {
+      if (!LEGACY_ENGINES_ENABLED) return json(res, 403, { error: LEGACY_ENGINE_DISABLED });
       const p = store.products.get(m[1]); if (!p) return json(res, 404, { error: "No such product" });
       const all = termPrefs(), k = `${p.id}:${m[2]}`;
       if (req.method === "GET") return json(res, 200, { ...TERMINAL_CHOICES[m[2]], current: all[k] || {} });
@@ -646,8 +659,7 @@ if (req.method === "GET") {
     }
     if ((m = path.match(/^\/api\/products\/([a-z0-9-]+)\/feedback\/submit$/)) && req.method === "POST") {
       const p = store.products.get(m[1]); if (!p) return json(res, 404, { error: "No such product" });
-      if (process.env.STUDIO_LEGACY_FEEDBACK_WRITES !== "true") return json(res, 403, { error: "GitHub feedback writes disabled; use Founder Inbox for local corrections." });
-    return json(res, 200, await feedbackSubmit(p, await readBody(req)));
+      return json(res, 403, { error: "Feedback submission is paused until Studio can create and observe a canonical AI Org correction task. No worker dispatch is verified." });
     }
     if ((m = path.match(/^\/api\/products\/([a-z0-9-]+)\/feedback\/fixes$/)) && req.method === "GET") {
       const p = store.products.get(m[1]); if (!p) return json(res, 404, { error: "No such product" });
@@ -746,10 +758,13 @@ if (req.method === "GET") {
     if (path === "/api/engines/claude/login" && req.method === "GET") return json(res, 200, claudeLogin ? { done: claudeLogin.st.done, ok: claudeLogin.st.ok } : { done: false });
     if ((m = path.match(/^\/api\/products\/([a-z0-9-]+)\/chats$/))) {
       const p = store.products.get(m[1]); if (!p) return json(res, 404, { error: "No such product" });
-      if (req.method === "GET") return json(res, 200, { chats: store.chats.list(p.id) });
+      if (req.method === "GET") return json(res, 200, { chats: store.chats.list(p.id).filter(c => LEGACY_ENGINES_ENABLED || !["claude", "codex"].includes(c.engine)) });
       if (req.method === "POST") {
         const b = await readBody(req);
-        if (b.engine === "claude" || b.engine === "codex") return json(res, 200, store.chats.create(p.id, { engine: b.engine, model: /^[A-Za-z0-9._:\/-]{0,80}$/.test(b.model || "") ? b.model || "" : "", effort: EFFORTS.includes(b.effort) ? b.effort : "", mode: MODES.includes(b.mode) ? b.mode : "ask" }));
+        if (b.engine === "claude" || b.engine === "codex") {
+          if (!LEGACY_ENGINES_ENABLED) return json(res, 403, { error: LEGACY_ENGINE_DISABLED });
+          return json(res, 200, store.chats.create(p.id, { engine: b.engine, model: /^[A-Za-z0-9._:\/-]{0,80}$/.test(b.model || "") ? b.model || "" : "", effort: EFFORTS.includes(b.effort) ? b.effort : "", mode: MODES.includes(b.mode) ? b.mode : "ask" }));
+        }
         if (!validProvider(b.provider) || !validModel(b.model)) return json(res, 400, { error: "Pick a provider and model." });
         if (!modelAllowed(b.provider, b.model, process.env, store.keys.get(b.provider)?.base)) return json(res, 403, { error: BLOCKED });
         return json(res, 200, store.chats.create(p.id, { provider: b.provider, model: b.model }));
@@ -757,7 +772,11 @@ if (req.method === "GET") {
     }
     if ((m = path.match(/^\/api\/products\/([a-z0-9-]+)\/chats\/([a-z0-9-]+)$/))) {
       const p = store.products.get(m[1]); if (!p) return json(res, 404, { error: "No such product" });
-      if (req.method === "GET") { const c = store.chats.get(p.id, m[2]); return c ? json(res, 200, c) : json(res, 404, { error: "Chat not found" }); }
+      if (req.method === "GET") {
+        const c = store.chats.get(p.id, m[2]);
+        if (!c || (!LEGACY_ENGINES_ENABLED && ["claude", "codex"].includes(c.engine))) return json(res, 404, { error: "Chat not found" });
+        return json(res, 200, c);
+      }
       if (req.method === "DELETE") { store.chats.remove(p.id, m[2]); return json(res, 200, { ok: true }); }
       if (req.method === "PATCH") {
         const b = await readBody(req, 4096), c = store.chats.get(p.id, m[2]); if (!c) return json(res, 404, { error: "Chat not found" });
@@ -794,6 +813,7 @@ server.on("upgrade", (req, socket, head) => {
     });
   }
   if (url.pathname === "/echat") {
+    if (!LEGACY_ENGINES_ENABLED) return deny();
     const chatId = url.searchParams.get("chat") || ""; const c = store.chats.get(p.id, chatId); if (!c || !["claude", "codex"].includes(c.engine)) return deny();
     return wss.handleUpgrade(req, socket, head, (ws) => {
       engineChats.attach(p, chatId, ws);
