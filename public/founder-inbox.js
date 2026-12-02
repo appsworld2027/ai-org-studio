@@ -370,6 +370,10 @@
         stageMessage.textContent = "Maya has prepared a feature contract. Review the discussion, request changes if needed, or approve the agreed scope.";
       } else if (data.stage === "ai:discovery") {
         stageMessage.textContent = "Maya is working through discovery. Her questions and proposal will appear here when she comments.";
+      } else if (data.stage === "ai:founder-decision") {
+        stageMessage.textContent = data.replyDisabledReason || "The founder-decision stage is active, but the feature contract is not yet verifiably ready. Actions remain disabled.";
+      } else if (data.issue?.state === "closed") {
+        stageMessage.textContent = "This AI Org issue is closed. The conversation is read-only.";
       } else if (data.stage === "draft") {
         stageMessage.textContent = "This is only a saved draft. Maya has not received it.";
       } else {
