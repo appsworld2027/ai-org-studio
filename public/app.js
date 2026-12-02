@@ -574,10 +574,12 @@
   });
   function setApp(app) {
     const banner = $("#appBanner");
-    if (!app || app.kind === "none") { $("#appFrame").hidden = true; $("#appFrame").removeAttribute("src"); $("#appEmpty").hidden = false; $("#appEmpty").textContent = "No app or verified founder preview is available yet."; banner.hidden = true; lastAppUrl = ""; if (tab === "app") $("#openTab").hidden = true; return; }
+    if (!app || app.kind === "none") { $("#appFrame").hidden = true; $("#appFrame").removeAttribute("src"); $("#appEmpty").hidden = false; $("#appEmptyTitle").textContent = "No app link yet"; $("#appEmptyMessage").textContent = "When the product is on Vercel (or any https address), add its link and it appears here. Until then, use the Prototype tab."; $("#btnAppLink2").textContent = "Add the app link"; banner.hidden = true; lastAppUrl = ""; if (tab === "app") $("#openTab").hidden = true; return; }
     if (app.kind === "preview_pending") {
       $("#appFrame").hidden = true; $("#appFrame").removeAttribute("src"); $("#appEmpty").hidden = false;
-      $("#appEmpty").textContent = "A founder-test PR exists, but Studio cannot verify access protection for its exact preview. The production app is intentionally not substituted.";
+      $("#appEmptyTitle").textContent = "Founder preview access not verified";
+      $("#appEmptyMessage").textContent = "A founder-test PR exists, but Studio cannot verify access protection for its exact preview. The production app is intentionally not substituted.";
+      $("#btnAppLink2").textContent = "Add a different app link";
       banner.hidden = false; banner.className = "banner";
       banner.replaceChildren(el("b", { text: app.label }), el("span", { text: "Founder testing remains blocked until access control is independently verified." }));
       lastAppUrl = ""; if (tab === "app") $("#openTab").hidden = true; return;
