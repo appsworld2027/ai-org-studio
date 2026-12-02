@@ -432,13 +432,18 @@ try {
       const code = await rawGet(port, path, cookie.value); assert(code === "404", `${path} must be 404, got ${code}`);
     }
   });
-  await check("ST-07", "set the app link from the Studio; it loads in the Real app tab", async () => {
+  await check("ST-07", "set the app link and intended integration branch from Studio settings", async () => {
     await page.click("#tab-app"); await page.click("#btnAppLink2");
     await page.fill("#uUrl", "javascript:alert(1)"); await page.click("#formUrl button[value=default]");
     await page.waitForFunction(() => /https/.test(document.querySelector("#uErr").textContent));
-    await page.fill("#uUrl", `https://example.com/`); await page.click("#formUrl button[value=default]");
+    await page.fill("#uUrl", "https://example.com/");
+    await page.fill("#uBaseBranch", "../main"); await page.click("#formUrl button[value=default]");
+    await page.waitForFunction(() => /branch/i.test(document.querySelector("#uErr").textContent));
+    await page.fill("#uBaseBranch", "MM/development"); await page.click("#formUrl button[value=default]");
     await page.waitForFunction(() => document.querySelector("#appFrame").getAttribute("src") === "https://example.com/", null, { timeout: 5000 });
-    assert(JSON.parse(readFileSync(join(home, "products.json"))).products[0].productionUrl === "https://example.com/", "saved");
+    const saved = JSON.parse(readFileSync(join(home, "products.json"))).products[0];
+    assert.equal(saved.productionUrl, "https://example.com/");
+    assert.equal(saved.baseBranch, "MM/development");
   });
   await check("ST-41", "unverified founder preview hides the iframe and never falls back to production", async () => {
     const boardPath = "**/api/products/parent-plus/board";

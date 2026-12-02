@@ -310,6 +310,7 @@
     <label>GitHub repository<input id="fRepo" required placeholder="owner/repo or https://github.com/owner/repo" autocomplete="off"></label>
     <label>Name (optional)<input id="fName" placeholder="Shown in the Studio" autocomplete="off"></label>
     <label>App link (optional)<input id="fUrl" placeholder="https://your-app.vercel.app" autocomplete="off"></label>
+    <label>Intended integration branch (optional)<input id="fBaseBranch" placeholder="main or MM/development" autocomplete="off"></label>
     <p class="err" id="fErr" role="alert"></p>
     <div class="row"><span class="spacer"></span><button value="cancel" class="ghost" formnovalidate>Cancel</button><button id="fAdd" class="primary" value="default">Add product</button></div>
   </form>
@@ -359,6 +360,7 @@
     <h3 id="dlgUrlTitle">App link</h3>
     <p class="muted">The address where the real app runs, for example its Vercel link. Leave empty if there is none yet.</p>
     <label>Link<input id="uUrl" placeholder="https://your-app.vercel.app" autocomplete="off"></label>
+    <label>Intended integration branch<input id="uBaseBranch" placeholder="main or MM/development" autocomplete="off"></label>
     <p class="err" id="uErr" role="alert"></p>
     <div class="row"><span class="spacer"></span><button value="cancel" class="ghost" formnovalidate>Cancel</button><button class="primary" value="default">Save</button></div>
   </form>

@@ -596,11 +596,11 @@
     if (tab === "app") { $("#openTab").hidden = false; $("#openTab").href = app.url; }
   }
   // app link dialog
-  const openUrl = () => { $("#uUrl").value = product.productionUrl || ""; $("#uErr").textContent = ""; $("#dlgUrl").showModal(); };
+  const openUrl = () => { $("#uUrl").value = product.productionUrl || ""; $("#uBaseBranch").value = product.baseBranch || ""; $("#uErr").textContent = ""; $("#dlgUrl").showModal(); };
   $("#btnAppLink").onclick = openUrl; $("#btnAppLink2").onclick = openUrl;
   $("#formUrl").addEventListener("submit", async (e) => {
     if (e.submitter?.value !== "default") return; e.preventDefault();
-    try { await api(`/api/products/${product.id}`, { method: "PATCH", body: JSON.stringify({ productionUrl: $("#uUrl").value.trim() }) }); $("#dlgUrl").close(); await reloadConfig(product.id); }
+    try { await api(`/api/products/${product.id}`, { method: "PATCH", body: JSON.stringify({ productionUrl: $("#uUrl").value.trim(), baseBranch: $("#uBaseBranch").value.trim() }) }); $("#dlgUrl").close(); await reloadConfig(product.id); }
     catch (err) { $("#uErr").textContent = err.message; }
   });
 
@@ -1032,7 +1032,7 @@
   $("#formProduct").addEventListener("submit", async (e) => {
     if (e.submitter?.value !== "default") return;
     e.preventDefault(); $("#fErr").textContent = "Copying the repository… this can take a minute."; $("#fAdd").disabled = true;
-    try { const r = await api("/api/products", { method: "POST", body: JSON.stringify({ repo: $("#fRepo").value, name: $("#fName").value.trim(), productionUrl: $("#fUrl").value.trim() }) }); $("#dlgProduct").close(); await reloadConfig(r.id); }
+    try { const r = await api("/api/products", { method: "POST", body: JSON.stringify({ repo: $("#fRepo").value, name: $("#fName").value.trim(), productionUrl: $("#fUrl").value.trim(), baseBranch: $("#fBaseBranch").value.trim() }) }); $("#dlgProduct").close(); await reloadConfig(r.id); }
     catch (err) { $("#fErr").textContent = err.message; } finally { $("#fAdd").disabled = false; }
   });
 

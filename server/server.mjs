@@ -17,7 +17,7 @@ import { makeWorkerUsage } from "./worker-usage.mjs";
 import { makeFounderQuality } from "./founder-quality.mjs";
 import { makeQualificationReader } from "./role-qualification.mjs";
 import { feedbackInbox, feedbackDeliveries, feedbackDeliveryDetail, feedbackFixes, feedbackFixDetail, feedbackConflicts, feedbackUsage, findPreviewUrl } from "./feedback.mjs";
-import { makeStore, expand, repoOf, validUrl, HOME } from "./store.mjs";
+import { makeStore, expand, repoOf, validUrl, validBranchName, HOME } from "./store.mjs";
 import { PROVIDERS, publicProviders, sortModels } from "./providers.mjs";
 import { providerAllowed, modelAllowed, validProvider, validModel, planEnv, scrubPaidEnv, BLOCKED } from "./billing.mjs";
 import { runTurn } from "./agent.mjs";
@@ -145,15 +145,16 @@ const productOf = (id) => store.products.get(id) || products()[0] || null;
 async function detectPrototypes(dir) {
   try { const out = await run("git", ["-C", dir, "ls-files", "*.html"]); return out.split("\n").filter((f) => /(^|\/)(prototypes?|mockups?|design|founders)\//i.test(f) && !/node_modules|dist\/|build\//.test(f)).slice(0, 20); } catch { return []; }
 }
-async function addProduct({ repo, name, productionUrl }) {
+async function addProduct({ repo, name, productionUrl, baseBranch = "" }) {
   const full = repoOf(repo); if (!full) throw new Error("Use the GitHub name, like owner/repo, or its github.com link.");
   if (!validUrl(productionUrl)) throw new Error("The app link must start with https://");
+  if (!validBranchName(baseBranch)) throw new Error("Enter a valid intended integration branch, for example main or MM/development.");
   const meta = JSON.parse(await gh(["repo", "view", full, "--json", "name,nameWithOwner,homepageUrl,defaultBranchRef"]).catch((e) => { throw new Error(`GitHub could not open ${full}: ${e.message}`); }));
   const id = store.products.freeId(name || meta.name);
   const dir = join(WORKSPACE, id);
   if (!existsSync(join(dir, ".git"))) await run(GH, ["repo", "clone", meta.nameWithOwner, dir, "--", "--quiet"], { timeout: 600000 });
   const prototypes = await detectPrototypes(dir);
-  return store.products.save({ id, name: name || meta.name, repo: meta.nameWithOwner, dir, productionUrl: productionUrl || meta.homepageUrl || "", prototypes });
+  return store.products.save({ id, name: name || meta.name, repo: meta.nameWithOwner, dir, productionUrl: productionUrl || meta.homepageUrl || "", baseBranch, prototypes });
 }
 
 // ---------- agent board per product (cached) ----------
@@ -565,7 +566,7 @@ if (req.method === "GET") {
 
     if (path === "/api/config") return json(res, 200, {
       platform: platform(), workspace: WORKSPACE,
-      products: products().map((p) => ({ id: p.id, name: p.name, repo: p.repo, productionUrl: p.productionUrl, prototypes: (p.prototypes || []).map((f) => f.split("/").pop()), ready: existsSync(p.dir) })),
+      products: products().map((p) => ({ id: p.id, name: p.name, repo: p.repo, productionUrl: p.productionUrl, baseBranch: p.baseBranch || "", prototypes: (p.prototypes || []).map((f) => f.split("/").pop()), ready: existsSync(p.dir) })),
       terminals: Object.entries(TERMINAL).map(([id, e]) => ({ id, name: e.name })),
       providers: publicProviders(store.keys.all()).filter((x) => x.id === "custom" || providerAllowed(x.id, process.env, x.base)), boardRefreshMs: Number(process.env.STUDIO_POLL_MS || 30000),
     });
@@ -578,8 +579,10 @@ if (req.method === "GET") {
       if (req.method === "DELETE") { store.products.remove(p.id); return json(res, 200, { ok: true, note: `Removed from the Studio. The folder ${p.dir} was kept.` }); }
       if (req.method === "PATCH") {
         const b = await readBody(req); if (!validUrl(b.productionUrl)) return json(res, 400, { error: "The app link must start with https://" });
+        const baseBranch = b.baseBranch === undefined ? p.baseBranch || "" : String(b.baseBranch).trim();
+        if (!validBranchName(baseBranch)) return json(res, 400, { error: "Enter a valid intended integration branch, for example main or MM/development." });
         const prototypes = b.rescan ? await detectPrototypes(p.dir) : p.prototypes;
-        store.products.save({ ...p, name: b.name?.trim() || p.name, productionUrl: b.productionUrl ?? p.productionUrl, prototypes }); boards.delete(p.id); return json(res, 200, { ok: true });
+        store.products.save({ ...p, name: b.name?.trim() || p.name, productionUrl: b.productionUrl ?? p.productionUrl, baseBranch, prototypes }); boards.delete(p.id); return json(res, 200, { ok: true });
       }
     }
     if ((m = path.match(/^\/api\/products\/([a-z0-9-]+)\/board$/))) {

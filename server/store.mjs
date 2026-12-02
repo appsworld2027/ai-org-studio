@@ -13,6 +13,13 @@ export const repoOf = (s = "") => {
   return m ? `${m[1]}/${m[2]}` : null;
 };
 export const validUrl = (u = "") => !u || /^https:\/\/[^\s/$.?#][^\s]*$/i.test(u);
+export const validBranchName = (branch = "") => branch === "" || (
+  typeof branch === "string" && branch.length <= 100 &&
+  /^[A-Za-z0-9][A-Za-z0-9._/-]*$/.test(branch) &&
+  !branch.includes("..") && !branch.includes("//") && !branch.includes("@{") &&
+  !branch.endsWith("/") && !branch.endsWith(".") && !branch.endsWith(".lock") &&
+  !branch.includes("/.")
+);
 
 export function makeStore(dir = process.env.STUDIO_HOME || join(HOME, ".ai-org-studio")) {
   mkdirSync(dir, { recursive: true, mode: 0o700 });
@@ -26,7 +33,7 @@ export function makeStore(dir = process.env.STUDIO_HOME || join(HOME, ".ai-org-s
     get(id) { return this.list().find((p) => p.id === id) || null; },
     save(p) {
       const all = this.raw(), i = all.findIndex((x) => x.id === p.id);
-      const clean = { id: p.id, name: p.name, repo: p.repo, dir: p.dir, productionUrl: p.productionUrl || "", baseBranch: typeof p.baseBranch === "string" && /^[A-Za-z0-9._/-]{1,100}$/.test(p.baseBranch) ? p.baseBranch : "", backlog: p.backlog || "docs/product/BACKLOG.md", prototypes: p.prototypes || [] };
+      const clean = { id: p.id, name: p.name, repo: p.repo, dir: p.dir, productionUrl: p.productionUrl || "", baseBranch: validBranchName(p.baseBranch || "") ? p.baseBranch || "" : "", backlog: p.backlog || "docs/product/BACKLOG.md", prototypes: p.prototypes || [] };
       if (i >= 0) all[i] = clean; else all.push(clean);
       writeJson("products.json", { products: all }); return { ...clean, dir: expand(clean.dir) };
     },
