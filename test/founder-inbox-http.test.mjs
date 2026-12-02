@@ -164,3 +164,18 @@ test("local-only mode is explicit and never claims execution", async (t) => {
   assert.equal(res.body.executionEnabled, false);
   assert.equal(res.body.task.status, "queued");
 });
+
+test("an idea can be saved and recovered while Maya dispatch is blocked", async (t) => {
+  const store = inbox(t);
+  const res = response();
+  await handleFounderInbox(request("POST", { ...input, draftOnly: true }), res, store, {
+    resolveProduct: () => product,
+    dispatch: async () => assert.fail("a draft must not dispatch"),
+    canDispatch: async () => assert.fail("a draft must not query dispatch eligibility"),
+  });
+  assert.equal(res.statusCode, 201);
+  assert.equal(res.body.task.status, "draft");
+  assert.equal(res.body.task.executionVerified, false);
+  assert.equal(store.get(input.requestId).description, input.description);
+  assert.match(res.body.message, /Maya has not received it/);
+});
