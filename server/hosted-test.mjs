@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { makeFounderQuality } from "./founder-quality.mjs";
 
-import { makeHostedSignIn } from "./hosted-signin.mjs";
+import { hostedSignInSettings, makeHostedSignIn } from "./hosted-signin.mjs";
 const REPOSITORY = "appsworld2027/parent-plus-ai-org";
 const API = `repos/${REPOSITORY}/actions`;
 const assets = {
@@ -86,5 +86,12 @@ export function makeHostedTest({ env = process.env, request = fetch } = {}) {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  makeHostedTest().listen(Number(process.env.PORT || 10000), "0.0.0.0");
+  const { invalid } = hostedSignInSettings(process.env);
+  if (!process.env.STUDIO_ACTIONS_TOKEN?.trim()) invalid.push("STUDIO_ACTIONS_TOKEN");
+  if (invalid.length) {
+    console.error("Missing or invalid hosted Studio settings:", invalid.join(", "));
+    process.exitCode = 1;
+  } else {
+    makeHostedTest().listen(Number(process.env.PORT || 10000), "0.0.0.0");
+  }
 }

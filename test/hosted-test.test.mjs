@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { once } from "node:events";
 import { test } from "node:test";
+import { spawnSync } from "node:child_process";
 import { makeHostedTest } from "../server/hosted-test.mjs";
 
 test("approved GitHub accounts share only the hosted offline dispatch permission", async t => {
@@ -75,4 +76,20 @@ test("approved GitHub accounts share only the hosted offline dispatch permission
   assert.deepEqual(dispatches, [{ ref: "main", inputs: { offline_fcc_probe: "true" } }]);
   const logout = await http("/api/logout", { method: "POST", headers: headers[1] });
   assert.match(logout.headers.get("set-cookie"), /Max-Age=0/);
+});
+
+test("an incomplete hosted configuration exits before opening its port", () => {
+  const start = spawnSync(process.execPath, ["server/hosted-test.mjs"], {
+    env: {
+      RENDER_EXTERNAL_URL: "https://studio.example",
+      STUDIO_GITHUB_CLIENT_ID: "mock-id",
+      STUDIO_GITHUB_CLIENT_SECRET: " ",
+      STUDIO_SESSION_SECRET: "too-short",
+    },
+    encoding: "utf8",
+    timeout: 5000,
+  });
+  assert.equal(start.status, 1);
+  assert.match(start.stderr, /STUDIO_GITHUB_CLIENT_SECRET, STUDIO_SESSION_SECRET, STUDIO_ACTIONS_TOKEN/);
+  assert.doesNotMatch(start.stderr, /too-short|mock-id/);
 });
