@@ -4,6 +4,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { dispatchTask } from "../server/task-dispatch.mjs";
+import { STUDIO_CAPABILITY_PACKS } from "../server/execution-broker.mjs";
 
 const manifest = {
   executionPolicy: {
@@ -169,17 +170,21 @@ test("Task dispatch executes via bounded Studio broker and returns signed execut
         model: "claude:opus",
         root,
         signingKey: "studio-hmac-key",
-        runner: async ({ emit }) => {
+        capabilityPacks: ["market-research", "product-analytics"],
+        runner: async ({ emit, systemPrompt }) => {
+          assert.match(systemPrompt, /market-research/);
           emit({ t: "tool", name: "read_file", path: "README.md", id: "t1" });
           emit({ t: "usage", models: [{ input: 50, output: 20 }] });
           emit({ t: "text", text: "Discovery complete and verified." });
         }
       }
     });
+    assert.equal(STUDIO_CAPABILITY_PACKS.length, 8);
     assert.equal(result.status, "completed");
     assert.equal(result.dispatchEligible, true);
     assert.equal(result.engine, "claude");
     assert.equal(result.executionVerified, true);
+    assert.deepEqual(result.executionReceipt.payload.capabilityPacks, ["market-research", "product-analytics"]);
     assert.equal(result.executionReceipt.schema, "ai-org-execution-receipt/v1");
     assert.equal(result.executionReceipt.payload.usage.totalTokens, 70);
     assert.match(result.executionReceipt.controllerSignature, /^hmac-sha256:[a-f0-9]{64}$/);

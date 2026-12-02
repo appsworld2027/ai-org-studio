@@ -15,6 +15,17 @@ function canonicalJson(value) {
   return "null";
 }
 
+export const STUDIO_CAPABILITY_PACKS = Object.freeze([
+  { id: "market-research", name: "Market Research & Competitive Intelligence", roles: ["maya-ai-pm", "arjun-cpto"] },
+  { id: "ux-research", name: "UX Research & Usability Testing", roles: ["iris-design", "maya-ai-pm", "quinn-qa"] },
+  { id: "accessibility-visual", name: "Accessibility (WCAG AA) & Visual Regression", roles: ["iris-design", "quinn-qa", "dev-coder"] },
+  { id: "security-privacy", name: "Security & Privacy Engineering", roles: ["arjun-cpto", "tara-database", "ravi-integration", "rex-reviewer", "quinn-qa", "dev-coder"] },
+  { id: "performance-scalability", name: "Performance & Scalability Engineering", roles: ["arjun-cpto", "dev-coder", "tara-database", "quinn-qa"] },
+  { id: "sre-observability", name: "SRE & Production Observability", roles: ["sam-release", "arjun-cpto", "ravi-integration"] },
+  { id: "product-analytics", name: "Product Analytics & Experimentation", roles: ["maya-ai-pm", "iris-design", "dev-coder"] },
+  { id: "tech-docs-dx", name: "Technical Documentation & Developer Experience", roles: ["arjun-cpto", "ravi-integration", "dev-coder", "sam-release"] },
+]);
+
 export async function executeBoundedStudioTask({
   requestId,
   repository,
@@ -27,6 +38,7 @@ export async function executeBoundedStudioTask({
   model,
   root,
   allowedTools = ["list_files", "read_file", "search"],
+  capabilityPacks = [],
   auto = true,
   maxRounds = 12,
   runner = runTurn,
@@ -53,7 +65,7 @@ export async function executeBoundedStudioTask({
     provider,
     model,
     root,
-    systemPrompt: `You are ${role} working on ${repository} at stage ${stage}. Use only authorized bounded tools and verify results before answering.`,
+    systemPrompt: `You are ${role} working on ${repository} at stage ${stage}. Use only authorized bounded tools and verify results before answering.${capabilityPacks?.length ? ` Invoked capability packs: ${capabilityPacks.join(", ")}.` : ""}`,
     allowedTools,
     auto,
     maxRounds,
@@ -96,6 +108,7 @@ export async function executeBoundedStudioTask({
       ? { inputTokens: usageTotals.input, outputTokens: usageTotals.output, totalTokens: usageTotals.input + usageTotals.output }
       : { inputTokens: null, outputTokens: null, totalTokens: null },
     toolCalls,
+    capabilityPacks: Array.isArray(capabilityPacks) ? capabilityPacks : [],
     finalResponseSha256: sha256(finalText),
     startedAt,
     completedAt: new Date().toISOString(),

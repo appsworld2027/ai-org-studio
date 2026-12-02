@@ -34,6 +34,7 @@ import { UPLOAD_DIR, UPLOAD_MAX, safeUploadName, readRaw, ensureIgnored, pruneUp
 import { publicUrl, platform } from "./platform.mjs";
 import { ENGINE_MODELS, plan as teamPlanFor, parseAgent } from "./team.mjs";
 import { evaluateWorkerPolicy } from "./execution-policy.mjs";
+import { STUDIO_CAPABILITY_PACKS } from "./execution-broker.mjs";
 
 scrubPaidEnv();
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -527,6 +528,9 @@ if (req.method === "GET") {
       const days = Math.min(90, Math.max(1, Number(new URL(req.url, "http://x").searchParams.get("days")) || 7));
       const { entries, ...workers } = await workerUsage(p);
       return json(res, 200, { days, workers, ...summarize([...ledger.entries(p.id), ...entries], { since: Date.now() - days * 864e5 }) });
+    }
+    if (path === "/api/capability-packs" && req.method === "GET") {
+      return json(res, 200, { packs: STUDIO_CAPABILITY_PACKS });
     }
     if ((m = path.match(/^\/api\/products\/([a-z0-9-]+)\/worker-policy$/)) && req.method === "GET") {
       const p = store.products.get(m[1]); if (!p) return json(res, 404, { error: "No such product" });
