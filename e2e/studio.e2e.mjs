@@ -394,6 +394,8 @@ try {
     assert(call.auth === "Bearer good-key" && call.body.model === "test/model-a" && /Parent Plus/.test(call.body.messages[0].content), "model got key, model id and the product rules");
   });
   await check("ST-17", "Other models: conversations are saved and reopen after a reload", async () => {
+    // The visible reply can precede the durable save and Garage checkpoint.
+    await page.waitForSelector("#btnSend:enabled");
     await page.reload(); await page.waitForSelector("#chatPane:not([hidden])");
     await page.waitForSelector(".msg.me:has-text('Write down my dark mode idea')", { timeout: 8000 });
     assert(await page.isVisible(".msg.ai:has-text('I read the README')"), "assistant reply restored");

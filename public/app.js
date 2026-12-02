@@ -138,7 +138,7 @@
   // ---------- @-mention a file ----------
   let mItems = [], mSel = 0, mTok = null, mReq = 0;
   const mentionAt = () => { const t = $("#eAsk"), v = t.value.slice(0, t.selectionStart); const m = v.match(/(^|\s)@([^\s@]*)$/); return m ? { q: m[2], start: t.selectionStart - m[2].length - 1 } : null; };
-  function hideMention() { $("#eMention").hidden = true; mItems = []; mTok = null; }
+  function hideMention() { mReq++; $("#eMention").hidden = true; mItems = []; mTok = null; }
   async function updateMention() {
     const at = mentionAt(); if (!at || !product) return hideMention();
     mTok = at; const my = ++mReq;
@@ -158,7 +158,12 @@
     t.value = t.value.slice(0, at.start) + `@${f} ` + t.value.slice(t.selectionStart); const pos = at.start + f.length + 2; t.setSelectionRange(pos, pos); hideMention(); t.focus();
   }
   $("#eAsk").addEventListener("input", () => updateMention());
-  $("#eAsk").addEventListener("blur", () => setTimeout(hideMention, 150));
+  $("#eAsk").addEventListener("blur", event => {
+    const field = event.currentTarget;
+    setTimeout(() => {
+      if (document.activeElement !== field) hideMention();
+    }, 150);
+  });
   $("#eAsk").addEventListener("keydown", (e) => {
     if ($("#eMention").hidden || !mItems.length) { if (e.key === "Escape" && !$("#eMention").hidden) hideMention(); return; }
     if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); e.stopImmediatePropagation(); mSel = (mSel + (e.key === "ArrowDown" ? 1 : mItems.length - 1)) % mItems.length; drawMention(); }
