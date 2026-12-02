@@ -63,3 +63,11 @@
 **Rationale:** Session-local branch discipline did not prevent cross-session branch accumulation.
 
 **Consequences:** Branch inventory is checked on PRs and main pushes. Branch retirement remains a separate, verified operation and is never automated merely to satisfy the count.
+
+## 2026-12-02 — A merged pull request is not verified completion by itself
+
+**Decision:** Studio reads recent merged AI-managed pull requests and reports their exact merge commit, destination branch and post-merge check state. It marks a feature complete only when the product's configured intended `baseBranch` matches the PR destination and the exact merge commit has completed successful checks. Missing parent configuration, missing checks, pending checks or failed checks remain `merged_unverified`. An open blocked issue continues to override completion.
+
+**Rationale:** Previously the founder board queried only open issues and PRs, so it could not distinguish a merged change from an unfinished feature. Treating a merge event or a green pre-merge PR check as completion would overstate delivery.
+
+**Consequences:** The board now exposes merged-but-unverified work and keeps it actionable. Product records can carry an optional `baseBranch`; without it Studio deliberately does not infer the intended parent from the repository default branch.

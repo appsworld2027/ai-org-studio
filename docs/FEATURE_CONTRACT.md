@@ -31,7 +31,7 @@ The North Star is a working, independently verified product delivered by AI Org 
 |---|---|---|---|
 | S01 | Home and founder dashboard | Partial | Executive overview exists inside Agents. Add a clear cross-product home only if it improves founder decisions. |
 | S02 | Product overview | Partial | Product picker, app link and prototype exist. Local registration is not shared across founders. |
-| S03 | Journey tracker | Partial | GitHub-derived feature stages exist. Never infer execution from assignment or labels alone. |
+| S03 | Journey tracker | Partial | Open work and merged PRs are shown separately. A merged PR remains `merged_unverified` until its exact merge SHA has successful post-merge checks and its target matches the product-configured `baseBranch`; an open blocked issue still overrides completion. |
 | S04 | Strategy workspace | Not implemented | Strategy and material product decisions remain in the ChatGPT founder conversation. |
 | S05 | Decision inbox | Partial / dispatch held | Local Founder Inbox exists. Canonical submission remains fail-closed until worker eligibility and product authorization are verified. |
 | S06 | Test and preview | Partial / blocked on protection evidence | App/prototype frames exist. A founder-test preview requires the latest successful Preview deployment bound to the exact candidate **and** an independently verified access-control receipt. HTTPS or a PR URL alone is insufficient; production must not be substituted while a founder-test PR is pending. |
