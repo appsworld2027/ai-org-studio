@@ -182,7 +182,7 @@ async function loadBoard(p) {
   const b = buildBoard({ backlog, issues, runs: wr, previews, protectedPreviews, jobs, checks });
   b.roster = rosterFrom({ rows: b.rows, working: b.working, comments: comments || [] });
   b.workflowEvidence = workflowEvidenceFrom(wr, jobDetails);
-  return { ...b, aiOrg: issues.some((i) => i.labels.some((l) => String(l.name).startsWith("ai:"))) || backlog.length > 0, feed: feedFrom(comments), app: appTarget({ productionUrl: p.productionUrl, demo: b.demo, previewPending: b.previewPending > 0 }), updatedAt: new Date().toISOString() };
+  return { ...b, aiOrg: issues.some((i) => i.labels.some((l) => String(l.name).startsWith("ai:"))) || backlog.length > 0, feed: feedFrom(comments), app: appTarget({ productionUrl: p.productionUrl, demo: b.demo, previewPending: b.previewProtectionPending }), updatedAt: new Date().toISOString() };
 }
 async function board(p) {
   const c = boards.get(p.id) || { at: 0, data: null, error: null, pending: null }; boards.set(p.id, c);

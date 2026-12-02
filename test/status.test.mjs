@@ -91,6 +91,18 @@ test("founder-test label without an exact-SHA preview and protection receipt rem
   assert.equal(appTarget({ productionUrl: "https://prod", previewPending: true }).kind, "preview_pending", "production must not be substituted for an unverified founder preview");
 });
 
+test("blocked founder-test PR still suppresses production fallback when preview protection is missing", () => {
+  const b = buildBoard({
+    issues: [issue(52, "Feature [feature]", ["ai:founder-test", "ai:blocked"], {
+      pull_request: {}, branch: "feature-branch", head: { sha: "abc" }
+    })],
+    previews: { abc: "https://public-preview.example" }
+  });
+  assert.equal(b.rows[0].kind, "blocked", "the actual delivery blocker remains visible");
+  assert.equal(b.previewProtectionPending, true);
+  assert.equal(appTarget({ productionUrl: "https://prod", previewPending: b.previewProtectionPending }).kind, "preview_pending");
+});
+
 test("appTarget: production when no founder preview is pending, none when no Vercel (prototype only)", () => {
   assert.equal(appTarget({ productionUrl: "https://prod" }).kind, "production");
   assert.equal(appTarget({}).kind, "none");

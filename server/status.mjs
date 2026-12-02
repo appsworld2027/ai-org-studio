@@ -140,11 +140,13 @@ export function buildBoard({ backlog = [], issues = [], runs = [], previews = {}
     const url = protectedPreviewUrl(item.commit);
     if (url) demo = { feature: row.title, url, number: item.number };
   }
+  let previewProtectionPending = false;
   for (const row of rows.values()) {
     const testItems = row.items.filter((item) => item.labels.includes("ai:founder-test"));
     const hasProtectedPreview = testItems.some((item) => item.commit && protectedPreviewUrl(item.commit));
-    if (testItems.length && !hasProtectedPreview && row.kind === "founder_test") {
-      Object.assign(row, { who: "Founder-test PR", kind: "preview_pending" });
+    if (testItems.length && !hasProtectedPreview) {
+      previewProtectionPending = true;
+      if (row.kind === "founder_test") Object.assign(row, { who: "Founder-test PR", kind: "preview_pending" });
     }
   }
   // Tests and deployment per feature. Founder-test links stay hidden until access control is verified.
@@ -174,7 +176,7 @@ export function buildBoard({ backlog = [], issues = [], runs = [], previews = {}
   const recent = runs.filter((r) => r.status === "completed" && /AI agents/i.test(r.name || "") && !(r.event === "schedule" && toolFromSteps(jobs[r.id]) === "Unknown")).slice(0, 8).map((r) => ({
     title: r.display_title || r.name, event: r.event, conclusion: r.conclusion, tool: toolFromSteps(jobs[r.id]), at: r.updated_at || r.created_at, url: r.html_url }));
   const idleChecks = runs.filter((r) => r.status === "completed" && r.event === "schedule" && /AI agents/i.test(r.name || "") && toolFromSteps(jobs[r.id]) === "Unknown").length;
-  return { overview, decisions, quality, recent, idleChecks, stages: STAGES, rows: list, working, waiting, demo, previewPending, next: next ? { slug: next.slug, title: next.title } : null };
+  return { overview, decisions, quality, recent, idleChecks, stages: STAGES, rows: list, working, waiting, demo, previewPending, previewProtectionPending, next: next ? { slug: next.slug, title: next.title } : null };
 }
 
 // Feed lines from recent comments, newest first, in plain language.
