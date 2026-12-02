@@ -579,7 +579,7 @@ if (req.method === "GET") {
       if (req.method === "DELETE") { store.products.remove(p.id); return json(res, 200, { ok: true, note: `Removed from the Studio. The folder ${p.dir} was kept.` }); }
       if (req.method === "PATCH") {
         const b = await readBody(req); if (!validUrl(b.productionUrl)) return json(res, 400, { error: "The app link must start with https://" });
-        const baseBranch = b.baseBranch === undefined ? p.baseBranch || "" : String(b.baseBranch).trim();
+        const baseBranch = b.baseBranch === undefined ? p.baseBranch || "" : String(b.baseBranch ?? "").trim();
         if (!validBranchName(baseBranch)) return json(res, 400, { error: "Enter a valid intended integration branch, for example main or MM/development." });
         const prototypes = b.rescan ? await detectPrototypes(p.dir) : p.prototypes;
         store.products.save({ ...p, name: b.name?.trim() || p.name, productionUrl: b.productionUrl ?? p.productionUrl, baseBranch, prototypes }); boards.delete(p.id); return json(res, 200, { ok: true });
