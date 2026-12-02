@@ -32,4 +32,8 @@ jobs:
           npm install --no-audit --no-fund playwright@1 >/dev/null
           npx --prefix /tmp/pw playwright install --with-deps chromium
       - name: Browser E2E with deterministic stand-in engines
-        run: PLAYWRIGHT_MODULE=/tmp/pw/node_modules/playwright/index.mjs node e2e/studio.e2e.mjs
+        env:
+          PLAYWRIGHT_MODULE: /tmp/pw/node_modules/playwright/index.mjs
+        run: |
+          node e2e/studio.e2e.mjs
+          node e2e/hosted-reminder.e2e.mjs

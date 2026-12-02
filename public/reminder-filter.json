@@ -1,0 +1,20 @@
+{
+  "defaultFilter": "all",
+  "filters": {
+    "all": {
+      "label": "All",
+      "completed": null,
+      "emptyMessage": "No reminders yet."
+    },
+    "pending": {
+      "label": "Pending",
+      "completed": false,
+      "emptyMessage": "No pending reminders."
+    },
+    "completed": {
+      "label": "Completed",
+      "completed": true,
+      "emptyMessage": "No completed reminders."
+    }
+  }
+}

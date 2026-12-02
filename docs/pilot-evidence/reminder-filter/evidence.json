@@ -1,0 +1,78 @@
+{
+  "ideaId": "IDEA-20261202-3a07b9f8",
+  "product": "appsworld2027/disposable-pilot-repo",
+  "intakeSha256": "588a365c56e21f5ee7c732f331bc4a39e7325aca8c33f973e493801ffdbe7368",
+  "candidateSha256": "7f070112b0941c6366f48ba106775b05bca574174831e65c1546e8ef70caab40",
+  "contractSha256": "d95008a36db71a2b9e7363aaf0132aa36d47d4b746f99d9574ec72f63ca93238",
+  "modelChecksPassed": true,
+  "independentReview": {
+    "candidateSha256": "7f070112b0941c6366f48ba106775b05bca574174831e65c1546e8ef70caab40",
+    "verdict": "APPROVE",
+    "findings": []
+  },
+  "usage": [
+    {
+      "model": "nvidia/nemotron-3.5-super-vl:free",
+      "usage": {
+        "prompt_tokens": 130,
+        "completion_tokens": 647,
+        "total_tokens": 777,
+        "cost": 0,
+        "is_byok": false,
+        "prompt_tokens_details": {
+          "cached_tokens": 0,
+          "cache_write_tokens": 0,
+          "audio_tokens": 0,
+          "video_tokens": 0
+        },
+        "cost_details": {
+          "upstream_inference_cost": 0,
+          "upstream_inference_prompt_cost": 0,
+          "upstream_inference_completions_cost": 0
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 535,
+          "image_tokens": 0,
+          "audio_tokens": 0
+        }
+      },
+      "pricing": {
+        "prompt": "0",
+        "completion": "0"
+      },
+      "catalogModelSha256": "53e15b029c19b9854078e81993b5f99b132c2465e16712357188b160fa8ca49b"
+    },
+    {
+      "model": "baidu/ernie-5.5-flash-preview:free",
+      "usage": {
+        "prompt_tokens": 279,
+        "completion_tokens": 508,
+        "total_tokens": 787,
+        "cost": 0,
+        "is_byok": false,
+        "prompt_tokens_details": {
+          "cached_tokens": 0,
+          "cache_write_tokens": 0,
+          "audio_tokens": 0,
+          "video_tokens": 0
+        },
+        "cost_details": {
+          "upstream_inference_cost": 0,
+          "upstream_inference_prompt_cost": 0,
+          "upstream_inference_completions_cost": 0
+        },
+        "completion_tokens_details": {
+          "reasoning_tokens": 448,
+          "image_tokens": 0,
+          "audio_tokens": 0
+        }
+      },
+      "pricing": {
+        "prompt": "0",
+        "completion": "0"
+      },
+      "catalogModelSha256": "fee60cea96d2d7b0b70caf378fc2be8ad76abe7020fb2f586e444bde1e209ef4"
+    }
+  ],
+  "previewDeployment": null
+}
