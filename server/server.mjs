@@ -39,6 +39,7 @@ import { UPLOAD_DIR, UPLOAD_MAX, safeUploadName, readRaw, ensureIgnored, pruneUp
 import { publicUrl, platform } from "./platform.mjs";
 import { ENGINE_MODELS, plan as teamPlanFor, parseAgent, canonicalWorkerModelAvailability } from "./team.mjs";
 import { readWorkerPolicy, workerPolicyNote } from "./worker-policy.mjs";
+import { makeHostedTest } from "./hosted-test.mjs";
 import { makeHostedSignIn } from "./hosted-signin.mjs";
 import { legacyEnginesEnabled } from "./legacy-engine-policy.mjs";
 
@@ -66,8 +67,10 @@ const garage = makeGarage({ dir: expand(process.env.STUDIO_GARAGE || "~/studio-g
 const connectors = makeConnectors({ dir: store.dir, root: resolve(dirname(fileURLToPath(import.meta.url)), ".."), log: (...a) => console.log(new Date().toISOString().slice(11, 19), ...a) });
 const settings = (() => { try { return JSON.parse(readFileSync(process.env.STUDIO_CONFIG || join(ROOT, "studio.config.json"), "utf8")); } catch { return {}; } })();
 const hosted = process.env.STUDIO_HOSTED_FULL === "true";
+const hostedEnv = { ...process.env, STUDIO_GITHUB_USER_IDS: "352282836" };
+const hostedCompanion = hosted ? makeHostedTest({ env: hostedEnv }) : null;
 const hostedSignIn = hosted ? makeHostedSignIn({
-  env: { ...process.env, STUDIO_GITHUB_USER_IDS: "352282836" },
+  env: hostedEnv,
   request: fetch,
   api: async (path, { token }) => {
     if (path !== "user") throw Error("Unsupported GitHub sign-in request");
@@ -224,7 +227,7 @@ function prototype(p, name) {
 }
 
 // ---------- legacy local terminal engines: separate from canonical AI Org execution ----------
-const LEGACY_ENGINES_ENABLED = legacyEnginesEnabled(process.env);
+const LEGACY_ENGINES_ENABLED = !hosted && legacyEnginesEnabled(process.env);
 const LEGACY_ENGINE_DISABLED = "Legacy Claude/Codex subscription adapters are disabled. Studio uses the free-only canonical AI Org route; local helper choices are advisory only.";
 const TERMINAL = LEGACY_ENGINES_ENABLED ? {
   claude: { name: "Claude Code (test fixture)", cmd: process.env.STUDIO_CMD_CLAUDE || `bash ${join(ROOT, "e2e/fake/claude")}` },
@@ -339,7 +342,7 @@ async function chatTurn(p, chatId, text, auto, effort, wsEmit) {
     store.chats.save(p.id, c);
     if (effort) { c.effort = effort; }
     // Connected apps (MCP) for this turn; started fresh so new connections apply at once, stopped afterwards.
-    L.apps = await openApps(connectors.servers(), { env: ENGINE_ENV, log }).catch(() => ({ tools: [], problems: [], close() {} }));
+    L.apps = await openApps(hosted ? [] : connectors.servers(), { env: ENGINE_ENV, log }).catch(() => ({ tools: [], problems: [], close() {} }));
     if (L.apps.problems.length) emit({ t: "note", message: `Some connected apps did not start: ${L.apps.problems.join("; ").slice(0, 300)}` });
     await runTurn({ messages: c.messages, provider: pc, model: c.model, effort: c.effort, root: garage.ready() ? { product: p.dir, garage: garage.ensureProduct(p) } : p.dir, systemPrompt: systemPromptFor(p), signal: ac.signal, emit, apps: L.apps.tools, freeOnly: true, maxRounds: 12,
       allowedTools: hosted ? ["list_files", "read_file", "search", "ask_user"] : null,
@@ -438,6 +441,13 @@ const server = http.createServer(async (req, res) => {
     const url = new URL(req.url, "http://x"), path = url.pathname;
     if (path === "/healthz") return send(res, 200, "ok");
     if (hostedSignIn) {
+      if (path === "/web-test" || path === "/hosted-test.css" || path === "/hosted-test.js" ||
+          path === "/api/quality" || path === "/api/logout" || path === "/api/features" ||
+          path.startsWith("/api/features/") || path.startsWith("/pilot/")) {
+        if (path === "/web-test") req.url = "/";
+        hostedCompanion.emit("request", req, res);
+        return;
+      }
       if (req.method === "GET" && ["/auth/github", "/auth/github/callback"].includes(path)) {
         const result = path.endsWith("/callback") ? await hostedSignIn.complete(req, url.searchParams) : hostedSignIn.begin();
         return send(res, 302, "", "text/plain", result);
@@ -706,6 +716,9 @@ if (req.method === "GET") {
       return json(res, 200, await feedbackUsage(p));
     }
     // ---------- Apps (connectors) ----------
+    if (hosted && path.startsWith("/api/apps/") && req.method !== "GET") {
+      return json(res, 403, { error: "Local connectors are unavailable in hosted Studio." });
+    }
     if (path === "/api/apps" && req.method === "GET") return json(res, 200, { apps: connectors.list() });
     if ((m = path.match(/^\/api\/apps\/([a-z][a-z0-9-]{1,30})$/))) {
       if (req.method === "PUT") { const b = await readBody(req, 64 << 10); try { return json(res, 200, connectors.set(m[1], { enabled: b.enabled, keys: b.keys, custom: b.custom })); } catch (e) { return json(res, 400, { error: e.message }); } }
