@@ -44,10 +44,13 @@ import { readWorkerPolicy, workerPolicyNote } from "./worker-policy.mjs";
 import { makeHostedTest } from "./hosted-test.mjs";
 import { makeHostedSignIn } from "./hosted-signin.mjs";
 import { legacyEnginesEnabled } from "./legacy-engine-policy.mjs";
+import { evaluateQualityEvidence } from "./quality-evidence.mjs";
+import { makeNotificationCenter } from "./notifications.mjs";
 
 scrubPaidEnv();
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const store = makeStore();
+const notificationCenter = makeNotificationCenter({ store });
 let localFounderPilot;
 function founderPilotInstance() {
   // The legacy synthetic NVIDIA pilot is diagnostic-only. It cannot run while canonical GitHub dispatch is active.
@@ -710,6 +713,42 @@ if (req.method === "GET") {
       return json(res, 200, workerPolicyFor(p, engine));
     }
     if (path === "/api/role-qualification" && req.method === "GET") return json(res, 200, await qualificationReader());
+    if ((m = path.match(/^\/api\/products\/([a-z0-9-]+)\/quality-evidence$/))) {
+      const p = store.products.get(m[1]); if (!p) return json(res, 404, { error: "No such product" });
+      if (req.method === "GET") {
+        const saved = store.readJson("quality-evidence.json", {})[p.id] || null;
+        return json(res, 200, saved || { productId: p.id, trustLabel: "unknown", verified: false, gates: {}, reportedComments: [], missingEvidence: ["candidateSha"] });
+      }
+      if (req.method === "POST") {
+        const b = await readBody(req, 65536);
+        const evaluation = evaluateQualityEvidence({
+          candidateSha: b.candidateSha,
+          executionReceipt: b.executionReceipt,
+          qaReceipt: b.qaReceipt,
+          reviewReceipt: b.reviewReceipt,
+          ciChecks: b.ciChecks,
+          comments: b.comments,
+        });
+        const all = store.readJson("quality-evidence.json", {});
+        all[p.id] = { productId: p.id, ...evaluation, evaluatedAt: new Date().toISOString() };
+        store.writeJson("quality-evidence.json", all);
+        notificationCenter.ingestQualityEvaluation({ productId: p.id, evaluation });
+        return json(res, 200, all[p.id]);
+      }
+    }
+    if ((m = path.match(/^\/api\/products\/([a-z0-9-]+)\/notifications$/)) && req.method === "GET") {
+      const p = store.products.get(m[1]); if (!p) return json(res, 404, { error: "No such product" });
+      const includeAcknowledged = url.searchParams.get("all") === "true";
+      return json(res, 200, notificationCenter.list({ productId: p.id, includeAcknowledged }));
+    }
+    if ((m = path.match(/^\/api\/products\/([a-z0-9-]+)\/notifications\/([a-z0-9_-]+)\/ack$/)) && req.method === "POST") {
+      const p = store.products.get(m[1]); if (!p) return json(res, 404, { error: "No such product" });
+      const b = await readBody(req, 2048);
+      const actor = typeof b.actor === "string" && b.actor.trim() ? b.actor.trim().slice(0, 60) : "founder";
+      const updated = notificationCenter.acknowledge({ productId: p.id, id: m[2], actor });
+      if (!updated) return json(res, 404, { error: "Notification not found" });
+      return json(res, 200, { ok: true, notification: updated });
+    }
     if ((m = path.match(/^\/api\/products\/([a-z0-9-]+)\/team$/))) {
       const p = store.products.get(m[1]); if (!p) return json(res, 404, { error: "No such product" });
       if (req.method === "GET") return json(res, 200, await teamPlan(p));
