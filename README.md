@@ -48,6 +48,10 @@ Studio runs on the host machine and stores its state locally. The Cloudflare Qui
 
 Cloud Shell sleeps and sessions expire; Studio and the tunnel stop with the machine. For daily always-on use, run on an authorized always-on Linux host. Vercel is for deploying the products being tested, not for hosting this long-lived Studio process.
 
+### Test AI Org from Studio
+
+Open **Agents → Founder dashboard → Test AI Org** and choose **Run offline quality test**. Studio uses the host’s GitHub CLI signed in as `appsworld2027` to dispatch **Organization quality** on the canonical AI Org `main` branch. The panel shows the latest manual run, commit, individual checks, and a link to GitHub evidence. For this test, look for success on **quality**, **plan-producer-regression**, and **offline-adapter-probe**. This tests isolated synthetic execution without calling live models or changing a product.
+
 ## How it works
 
 Browser → local Studio server → product workspace and GitHub read APIs. Canonical worker execution remains in AI Org's protected GitHub Actions control plane.

@@ -14,6 +14,7 @@ import pty from "node-pty";
 import { parseBacklog, buildBoard, feedFrom, appTarget, rosterFrom, isAgentEvidenceRun, workflowEvidenceFrom } from "./status.mjs";
 import { makeLedger, summarize } from "./usage.mjs";
 import { makeWorkerUsage } from "./worker-usage.mjs";
+import { makeFounderQuality } from "./founder-quality.mjs";
 import { makeQualificationReader } from "./role-qualification.mjs";
 import { feedbackInbox, feedbackDeliveries, feedbackDeliveryDetail, feedbackFixes, feedbackFixDetail, feedbackConflicts, feedbackUsage } from "./feedback.mjs";
 import { makeStore, expand, repoOf, validUrl, HOME } from "./store.mjs";
@@ -117,7 +118,7 @@ function rememberPublicUrl(origin) {
 // ---------- static files (whitelist only) ----------
 const TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8" };
 const STATIC = {
-  "/": "public/index.html", "/app.js": "public/app.js", "/chat.js": "public/chat.js", "/echat.js": "public/echat.js", "/styles.css": "public/styles.css", "/founder-inbox.js": "public/founder-inbox.js",
+  "/": "public/index.html", "/app.js": "public/app.js", "/chat.js": "public/chat.js", "/echat.js": "public/echat.js", "/styles.css": "public/styles.css", "/founder-inbox.js": "public/founder-inbox.js", "/founder-quality.js": "public/founder-quality.js",
   "/vendor/xterm.js": "node_modules/@xterm/xterm/lib/xterm.js", "/vendor/xterm.css": "node_modules/@xterm/xterm/css/xterm.css",
   "/vendor/addon-fit.js": "node_modules/@xterm/addon-fit/lib/addon-fit.js", "/vendor/addon-web-links.js": "node_modules/@xterm/addon-web-links/lib/addon-web-links.js",
 };
@@ -133,6 +134,7 @@ const readBody = (req, limit = 1 << 20) => new Promise((ok, fail) => { let d = "
 const run = (cmd, args, opts = {}) => new Promise((ok, fail) => execFile(cmd, args, { timeout: 120000, maxBuffer: 32 << 20, ...opts }, (e, out, err) => e ? fail(new Error((err || e.message).toString().trim().split("\n").slice(-1)[0])) : ok(out)));
 const gh = (args, timeout = 20000) => run(GH, args, { timeout });
 const ghJson = async (path) => JSON.parse(await gh(["api", path]) || "null");
+const founderQuality = makeFounderQuality({ gh, ghJson });
 const observeRuntime = makeRuntimeObserver({ gh: async args => JSON.parse(await gh(args)), checkpoint: makeRuntimeCheckpointStore(garage.dir + "-runtime-local") });
 const workerUsage = makeWorkerUsage({ gh, ghJson });
 const qualificationReader = makeQualificationReader({ gh, ghJson });
@@ -433,6 +435,21 @@ const server = http.createServer(async (req, res) => {
     if (STATIC[path]) { const f = join(ROOT, STATIC[path]); return send(res, 200, readFileSync(f), TYPES[extname(f)] || "application/octet-stream"); }
 
 
+
+    if (path === "/api/founder-quality") {
+      try {
+        if (req.method === "GET") return json(res, 200, await founderQuality.status());
+        if (req.method === "POST") {
+          const { status, ...body } = await founderQuality.start();
+          return json(res, status, body);
+        }
+        return json(res, 405, { error: "Method not allowed." });
+      } catch {
+        return json(res, 502, { error: req.method === "POST"
+          ? "GitHub did not confirm the request. Refresh the run status before trying again."
+          : "Could not read AI Org quality runs. Check Studio’s GitHub CLI connection." });
+      }
+    }
 
     if (path === "/api/founder-pilot") {
       const pilot = founderPilotInstance();

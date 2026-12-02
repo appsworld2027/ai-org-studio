@@ -238,6 +238,15 @@
           <span>Founder attention required</span>
           <strong id="founderDecisions">Unavailable</strong>
         </div>
+        <section aria-labelledby="founderTestHeading">
+          <h4 id="founderTestHeading">Test AI Org</h4>
+          <p>Run the offline quality and isolation checks using synthetic data. This test makes no live model calls.</p>
+          <button type="button" id="founderQualityStart">Run offline quality test</button>
+          <button type="button" id="founderQualityRefresh">Refresh test status</button>
+          <p id="founderQualityStatus" role="status"></p>
+          <ul id="founderQualityChecks"></ul>
+          <a id="founderQualityRun" hidden target="_blank" rel="noopener">Open run evidence</a>
+        </section>
         <dl id="founderOverview" class="founder-overview"></dl>
          <p id="founderReportedDone" class="muted small" hidden></p>
         <p id="founderPreview"></p>
@@ -362,5 +371,6 @@
 <script src="/echat.js"></script>
 <script src="/app.js"></script>
 <script src="/founder-inbox.js" defer></script>
+<script src="/founder-quality.js" defer></script>
 </body>
 </html>
