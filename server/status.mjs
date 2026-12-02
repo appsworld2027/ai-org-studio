@@ -152,7 +152,7 @@ export function buildBoard({ backlog = [], issues = [], mergedPulls = [], merged
             ? "Post-merge checks on the exact merge commit are not verified."
             : "Integration evidence is incomplete."
     };
-    if (verified) Object.assign(row, { stage: "release", who: "Verified integration", kind: "done" });
+    if (verified && row.kind !== "blocked") Object.assign(row, { stage: "release", who: "Verified integration", kind: "done" });
     else if (row.kind !== "blocked" && row.kind !== "done") Object.assign(row, { stage: st.stage, who: "Merged PR; integration verification pending", kind: "merged_unverified" });
     rows.set(slug, row);
   }
