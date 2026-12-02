@@ -16,7 +16,7 @@
     return d;
   };
   const wsUrl = (path) => `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}${path}`;
-  let cfg = null, product = null, engine = store.get("studio.engine", "claude"), board = null, lastAppUrl = "", pollTimer = null;
+  let cfg = null, product = null, engine = store.get("studio.engine", "other"), board = null, lastAppUrl = "", pollTimer = null;
 
   // ---------- terminal (Claude Code / Codex) ----------
   const term = new window.Terminal({ fontFamily: '"Cascadia Mono", Consolas, "DejaVu Sans Mono", monospace', fontSize: 14, cursorBlink: true, scrollback: 5000,
@@ -138,7 +138,7 @@
   // ---------- @-mention a file ----------
   let mItems = [], mSel = 0, mTok = null, mReq = 0;
   const mentionAt = () => { const t = $("#eAsk"), v = t.value.slice(0, t.selectionStart); const m = v.match(/(^|\s)@([^\s@]*)$/); return m ? { q: m[2], start: t.selectionStart - m[2].length - 1 } : null; };
-  function hideMention() { $("#eMention").hidden = true; mItems = []; mTok = null; }
+  function hideMention() { mReq++; $("#eMention").hidden = true; mItems = []; mTok = null; }
   async function updateMention() {
     const at = mentionAt(); if (!at || !product) return hideMention();
     mTok = at; const my = ++mReq;
@@ -158,7 +158,12 @@
     t.value = t.value.slice(0, at.start) + `@${f} ` + t.value.slice(t.selectionStart); const pos = at.start + f.length + 2; t.setSelectionRange(pos, pos); hideMention(); t.focus();
   }
   $("#eAsk").addEventListener("input", () => updateMention());
-  $("#eAsk").addEventListener("blur", () => setTimeout(hideMention, 150));
+  $("#eAsk").addEventListener("blur", event => {
+    const field = event.currentTarget;
+    setTimeout(() => {
+      if (document.activeElement !== field) hideMention();
+    }, 150);
+  });
   $("#eAsk").addEventListener("keydown", (e) => {
     if ($("#eMention").hidden || !mItems.length) { if (e.key === "Escape" && !$("#eMention").hidden) hideMention(); return; }
     if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); e.stopImmediatePropagation(); mSel = (mSel + (e.key === "ArrowDown" ? 1 : mItems.length - 1)) % mItems.length; drawMention(); }
@@ -275,18 +280,34 @@
     if (p.needsKey && !p.hasKey) { openKeys(pid); return; }
     await loadModels(pid); $("#modelPick").onchange();
   };
-  $("#modelPick").onchange = async () => {
+  $("#modelPick").onchange = () => {
     store.set(`studio.model.${$("#providerPick").value}`, $("#modelPick").value);
-    // Like Cursor: switching model applies to the open conversation from the next message.
-    if (chatId && $("#modelPick").value) await api(`/api/products/${product.id}/chats/${chatId}`, { method: "PATCH", body: JSON.stringify({ provider: $("#providerPick").value, model: $("#modelPick").value }) }).catch(() => {});
+    // Persist the selected model before the next message, not in a background request
+    // that can race the send or silently fail while the previous turn is active.
   };
   $("#effortPick").value = store.get("studio.effort", "default");
   $("#effortPick").onchange = () => store.set("studio.effort", $("#effortPick").value);
+  let submittingChat = false;
   $("#composer").onsubmit = async (e) => {
-    e.preventDefault(); const text = $("#ask").value.trim(); if (!text) return;
-    if (!chatId) { await newChat(); if (!chatId) return; }
-    $("#ask").value = "";
-    if (!(await chat.send(text, $("#autoApprove").checked, $("#effortPick").value))) $("#ask").value = text;
+    e.preventDefault(); const text = $("#ask").value.trim();
+    if (!text || submittingChat || $("#btnSend").disabled) return;
+    submittingChat = true;
+    try {
+      if (!chatId) { await newChat(); if (!chatId) return; }
+      else {
+        const id = chatId, productId = product.id;
+        await api(`/api/products/${productId}/chats/${id}`, {
+          method: "PATCH", body: JSON.stringify({ provider: $("#providerPick").value, model: $("#modelPick").value })
+        });
+        if (id !== chatId || productId !== product.id) return;
+      }
+      $("#ask").value = "";
+      if (!(await chat.send(text, $("#autoApprove").checked, $("#effortPick").value))) $("#ask").value = text;
+    } catch (error) {
+      alert(error.message);
+    } finally {
+      submittingChat = false;
+    }
   };
   $("#ask").addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); $("#composer").requestSubmit(); } });
   $("#btnStop").onclick = () => chat.stop();
@@ -382,20 +403,34 @@
     }
   }
 
+  async function loadQualification() {
+    const note = $("#qualificationNote"), table = $("#qualificationEvidence");
+    try {
+      const q = await api("/api/role-qualification");
+      const rows = q.rows || [];
+      const passed = rows.filter(r => r.status === "passed").length;
+      note.textContent = (q.available ? passed + "/" + rows.length + " current synthetic objective screens passed." : "GitHub evidence unavailable; any displayed results are historical, not verified current status.") + " These are objective screens only; trusted role qualification is not established by these results. Not product acceptance, independent expert approval, or verified billing.";
+      table.replaceChildren(...rows.map(r => el("div",{class:"trk",role:"row"},
+        el("div",{role:"rowheader"},el("b",{text:r.role}),el("br"),el("small",{text:(r.scenario ? r.scenario+" · " : "")+r.fixture})),
+        el("div",{role:"cell"},el("b",{text:q.available ? r.status.replaceAll("-"," ") : "historical"}),el("br"),el("small",{text:r.total ? r.checks+"/"+r.total+" checks" : "No verified result"})),
+        el("div",{role:"cell"},el("small",{text:r.model || "Model not observed"}), ...(r.runUrl ? [el("br"),el("a",{href:r.runUrl,target:"_blank",rel:"noopener noreferrer",text:"Run evidence"})] : [])))));
+    } catch { note.textContent = "Canonical qualification evidence unavailable; no status inferred."; table.replaceChildren(); }
+  }
   // ---------- team: which AI each agent uses ----------
   async function loadTeam(body) {
     const t = $("#team");
     try {
       const d = body ? await api(`/api/products/${product.id}/team`, { method: "PUT", body: JSON.stringify(body) }) : await api(`/api/products/${product.id}/team`);
       $("#teamNote").textContent = d.note; $("#teamErr").textContent = d.error || "";
-      $("#teamAvail").replaceChildren(el("span", { class: "small muted", text: "AI you have:" }), ...d.models.map((m) => {
-        const cb = el("input", { type: "checkbox", "data-id": m.id }); cb.checked = m.available;
-        cb.onchange = () => loadTeam({ availability: Object.fromEntries([...document.querySelectorAll("#teamAvail input")].map((x) => [x.dataset.id, x.checked])), overrides: currentOverrides() });
-        return el("label", {}, cb, `${m.name}${m.cost === 0 ? "" : m.cost === 2 ? " · pay per use" : ""}`);
-      }));
-      t.replaceChildren(el("div", { class: "trk head", role: "row" }, el("div", { role: "columnheader", text: "Agent" }), el("div", { role: "columnheader", text: "Uses" }), el("div", { role: "columnheader", text: "Why" })));
+      const routeVerified = d.workerPolicy?.dispatchEligible === true;
+      const localKeyConfigured = d.models.some((m) => m.keyConfigured);
+      $("#teamAvail").replaceChildren(
+        el("span", { class: "small muted", text: routeVerified ? "Canonical worker route: verified" : "Canonical worker route: NOT VERIFIED — agent dispatch is paused." }),
+        el("span", { class: "small muted", text: localKeyConfigured ? "Local Groq key configured only; this does not prove provider billing, model identity or worker eligibility." : "No local Groq key configured; provider eligibility remains unverified." })
+      );
+      t.replaceChildren(el("div", { class: "trk head", role: "row" }, el("div", { role: "columnheader", text: "Agent" }), el("div", { role: "columnheader", text: "Advisory model fit" }), el("div", { role: "columnheader", text: "Why" })));
       for (const r of d.rows) {
-        const sel = el("select", { "data-slug": r.slug, "aria-label": `Model for ${r.name}` }, el("option", { value: "", text: r.pick ? `Auto: ${r.pick.name}` : "Auto (no AI available)" }), ...d.models.filter((m) => m.available).map((m) => el("option", { value: m.id, text: m.name })));
+        const sel = el("select", { "data-slug": r.slug, "aria-label": `Advisory model for ${r.name}`, disabled: !routeVerified }, el("option", { value: "", text: r.pick ? `Auto: ${r.pick.name}` : "Auto (no AI available)" }), ...d.models.filter((m) => m.available && (!r.allowedModelIds || r.allowedModelIds.includes(m.id))).map((m) => el("option", { value: m.id, text: m.name })));
         sel.value = r.overridden ? r.pick?.id || "" : "";
         sel.onchange = () => loadTeam({ overrides: currentOverrides() });
         t.append(el("div", { class: "trk", role: "row" }, el("div", { role: "rowheader" }, el("b", { text: r.name }), el("br"), el("small", { text: r.role })), el("div", { role: "cell" }, sel),
@@ -576,7 +611,7 @@
   $("#btnRescan").onclick = async () => { await api(`/api/products/${product.id}`, { method: "PATCH", body: JSON.stringify({ rescan: true }) }); await reloadConfig(product.id); };
 
   // ---------- agents board ----------
-  const KIND = { agent: "assigned (execution unverified)", founder: "waiting for you", loop: "automatic checks", blocked: "blocked", done: "done", queued: "not started" };
+  const KIND = { agent: "assigned (execution unverified)", founder: "waiting for founder decision", founder_test: "founder test required", preview_pending: "founder-test PR; preview unverified", loop: "automatic checks", blocked: "blocked", done: "verified integration", reported_done: "backlog marked done (unverified)", queued: "not started" };
   const initials = (who) => /^(An?|The)\b|AI Org|loop/i.test(who) ? "AI" : /^QA/.test(who) ? "QA" : who.charAt(0).toUpperCase();
   const ago = (iso) => { const m = Math.round((Date.now() - Date.parse(iso)) / 60000); return m < 1 ? "now" : m < 60 ? `${m} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : new Date(iso).toLocaleDateString(); };
   function renderBoard(b) {
@@ -585,11 +620,13 @@
     st.className = "statusline" + (b.error ? " err" : "");
     st.textContent = b.error ? `Agent status could not refresh (${b.error}). Showing what was last loaded at ${new Date(b.updatedAt).toLocaleTimeString()}.` : `Live from GitHub · updated ${new Date(b.updatedAt).toLocaleTimeString()}`;
     $("#noAiOrg").hidden = !!b.aiOrg;
-    const { completed, ongoing, blocked, upcoming } = b.overview;
+    const { completed, reportedDone, ongoing, blocked, upcoming } = b.overview;
     $("#founderDecisions").textContent = `${b.decisions.length} ${b.decisions.length === 1 ? "decision" : "decisions"}`;
     $("#founderOverview").replaceChildren(...Object.entries({ Completed: completed, Active: ongoing, Blocked: blocked, Upcoming: upcoming })
       .map(([label, count]) => el("div", {}, el("dt", { text: label }), el("dd", { text: String(count) }))));
-    $("#founderPreview").textContent = b.demo ? `Preview available for ${b.demo.feature}` : "No founder-test preview reported";
+    $("#founderReportedDone").hidden = !reportedDone;
+    $("#founderReportedDone").textContent = reportedDone ? `${reportedDone} backlog item(s) are marked done, but none count as completed without verified integration evidence.` : "";
+    $("#founderPreview").textContent = b.demo ? `Verified preview available for ${b.demo.feature}` : b.previewPending ? `${b.previewPending} founder-test PR(s) have no verified preview` : "No verified founder-test preview";
     const quality = $("#founderQuality");
     quality.replaceChildren(...b.quality.map((r) => el("li", {}, el("a", { href: r.url, target: "_blank", rel: "noopener",
       text: `${r.name} · ${r.conclusion || "unavailable"}${r.commit ? ` · ${r.commit.slice(0, 7)}` : ""}` }))));
@@ -645,32 +682,34 @@
       const at = b.stages.findIndex((s) => s.id === r.stage);
       const cells = b.stages.map((s, i) => {
         let k = "none";
-        if (r.kind === "done") k = "done"; else if (r.kind !== "queued") k = i < at ? "done" : i === at ? r.kind : "none";
+        if (r.kind === "done") k = "done"; else if (r.kind === "reported_done") k = "none"; else if (r.kind !== "queued") k = i < at ? "done" : i === at ? r.kind : "none";
         return el("div", { role: "cell", "aria-label": `${s.name}: ${KIND[k] || "not started"}` }, el("div", { class: `st ${k}` }));
       });
-      const sub = r.kind === "queued" ? "queued on the backlog" : r.kind === "done" ? "shipped" : `${r.who} · ${KIND[r.kind]}`;
+      const sub = r.kind === "queued" ? "queued on the backlog" : r.kind === "done" ? "verified integration" : r.kind === "reported_done" ? "Backlog marked done — integration not verified" : `${r.who} · ${KIND[r.kind]}`;
       const tests = r.tests ? `Tests ${r.tests.passed}/${r.tests.total} passed${r.tests.failed ? `, ${r.tests.failed} failed` : ""}${r.tests.running ? `, ${r.tests.running} running` : ""}` : "Tests: none yet";
-      const dep = r.deploy ? "Preview deployed" : "Not deployed";
+      const dep = r.deploy ? "Verified Preview deployment" : "No verified Preview deployment";
       t.append(el("div", { class: "trk", role: "row" }, el("div", { class: "name", role: "rowheader" }, el("b", { text: r.title }), el("small", { text: sub }), el("small", {}, `${tests} · `, r.deploy ? el("a", { href: r.deploy, target: "_blank", rel: "noopener", text: dep }) : dep)), ...cells));
     }
     $("#feed").replaceChildren(...(b.feed.length ? b.feed.map((f) => el("a", { href: f.url, target: "_blank", rel: "noopener" }, el("time", { text: ago(f.at) }), f.actor ? `${f.actor} · ${f.text}` : f.text)) : [el("div", { class: "idle", text: "Nothing yet." })]));
-    const focus = b.rows.find((r) => r.kind === "founder") || b.rows.find((r) => r.kind === "agent" || r.kind === "loop" || r.kind === "blocked");
+    const focus = b.rows.find((r) => r.kind === "founder") || b.rows.find((r) => r.kind === "founder_test" || r.kind === "preview_pending") || b.rows.find((r) => r.kind === "agent" || r.kind === "loop" || r.kind === "blocked");
     $("#focus").hidden = !focus;
-    if (focus) { $("#focusTitle").textContent = focus.title; const p = $("#focusStage"); p.className = `stagepill ${focus.kind}`; p.textContent = focus.kind === "founder" ? "Waiting for your OK" : `${b.stages.find((s) => s.id === focus.stage)?.name || ""}: ${focus.who}`; }
+    if (focus) { $("#focusTitle").textContent = focus.title; const p = $("#focusStage"); p.className = `stagepill ${focus.kind}`; p.textContent = focus.kind === "founder" ? "Waiting for founder decision" : focus.kind === "founder_test" ? "Ready for founder test" : focus.kind === "preview_pending" ? "Founder-test PR exists; preview not verified" : `${b.stages.find((s) => s.id === focus.stage)?.name || ""}: ${focus.who}`; }
     setApp(b.app);
   }
 
   // ---------- Feedback Workflow ----------
   const FEEDBACK_STATES = {
     delivered: "Delivered — waiting for review",
-    feedback_given: "Feedback sent — AI Org working",
-    fix_in_progress: "Fix in progress — Dev coding",
-    qa_in_progress: "QA in progress — Quinn testing",
-    review_in_progress: "Review in progress — Rex reviewing",
-    ready_for_test: "Ready for your test",
-    accepted: "Accepted — shipping",
-    shipped: "Shipped",
-    blocked: "Blocked — needs decision"
+    feedback_given: "Feedback comment recorded — worker not verified",
+    fix_in_progress: "Fix stage assigned — execution unverified",
+    qa_in_progress: "QA stage assigned — run unverified",
+    review_in_progress: "Review stage assigned — verdict unverified",
+    ready_for_test: "Verified preview available",
+    preview_pending: "Founder-test PR — preview not verified",
+    closed_unverified: "Closed — integration not verified",
+    accepted: "Founder accepted — release not implied",
+    merged: "Merged into target — release not implied",
+    blocked: "Blocked — inspect canonical evidence"
   };
 
   function renderStateBadge(state) {
@@ -682,7 +721,7 @@
       review_in_progress: "st-agent",
       ready_for_test: "st-founder",
       accepted: "st-done",
-      shipped: "st-done",
+      merged: "st-done",
       blocked: "st-blocked"
     };
     return el("span", { class: `st ${colors[state] || "st-none"}`, text: FEEDBACK_STATES[state] || state });
@@ -696,7 +735,10 @@
     left.append(el("b", { text: item.title }));
     left.append(el("small", { text: item.slug ? `[${item.slug}]` : "" }));
     if (item.previewUrl) {
-      left.append(el("a", { class: "linkish small", href: item.previewUrl, target: "_blank", rel: "noopener", text: "Preview" }));
+      left.append(el("a", { class: "linkish small", href: item.previewUrl, target: "_blank", rel: "noopener", text: "Verified preview" }));
+    }
+    if (item.pullRequestUrl) {
+      left.append(el("a", { class: "linkish small", href: item.pullRequestUrl, target: "_blank", rel: "noopener", text: item.previewUrl ? "Pull request" : "PR · no verified preview" }));
     }
     left.append(el("a", { class: "linkish small", href: item.url, target: "_blank", rel: "noopener", text: "GitHub" }));
 
@@ -705,19 +747,17 @@
 
     // QA summary
     if (item.qa && item.qa.status !== "unknown") {
-      const qaBadge = el("span", { class: `st ${item.qa.status === "passed" ? "st-done" : "st-blocked"}`, text: `QA: ${item.qa.status}` });
-      right.append(qaBadge);
+      right.append(el("span", { class: "st st-none", text: "QA report · unverified" }));
     }
 
-    // Review verdict
+    // Review comments are reported context, not an independent exact-commit verdict.
     if (item.review && item.review.verdict !== "pending") {
-      const reviewBadge = el("span", { class: `st ${item.review.verdict === "approve" ? "st-done" : "st-blocked"}`, text: `Review: ${item.review.verdict}` });
-      right.append(reviewBadge);
+      right.append(el("span", { class: "st st-none", text: "Review report · unverified" }));
     }
 
     // Founder feedback already given
     if (item.founderFeedback) {
-      const fb = el("span", { class: "st st-agent", text: `You: /${item.founderFeedback.type} ${item.founderFeedback.text.slice(0, 40)}` });
+      const fb = el("span", { class: "st st-agent", text: `Feedback command by ${item.founderFeedback.by || "unknown"}: /${item.founderFeedback.type} ${item.founderFeedback.text.slice(0, 40)}` });
       right.append(fb);
     }
 
@@ -787,7 +827,8 @@
         confList.replaceChildren();
         for (const c of conflictsRes.conflicts) {
           const row = el("div", { class: "feedback-item conflict" });
-          row.append(el("b", { text: `Conflict in ${c.title} [${c.slug}]` }));
+          row.append(el("b", { text: `Potential feedback conflict in ${c.title} [${c.slug}]` }));
+          row.append(el("small", { text: "Keyword heuristic only — not a confirmed contradiction." }));
           row.append(el("small", { text: c.feedbacks.map(f => `/${f.type} ${f.text}`).join("; ") }));
           confList.append(row);
         }
@@ -795,20 +836,24 @@
         $("#feedbackConflicts").hidden = true;
       }
 
-      // Usage
+      // Usage: never display placeholder zeroes as measured consumption.
+      $("#feedbackUsage").hidden = false;
+      $("#feedbackUsageNote").textContent = usageRes.note || "No verified per-agent feedback usage is available.";
+      const t = $("#feedbackUsageTable");
+      t.replaceChildren();
       if (usageRes.agents?.length) {
-        $("#feedbackUsage").hidden = false;
-        const t = $("#feedbackUsageTable");
-        t.replaceChildren(el("div", { class: "trk head", role: "row" }, ...["Agent", "Model", "Tokens In", "Tokens Out", "Cost"].map(h => el("div", { role: "columnheader", text: h }))));
+        t.append(el("div", { class: "trk head", role: "row" }, ...["Agent", "Model", "Tokens In", "Tokens Out", "Cost"].map(h => el("div", { role: "columnheader", text: h }))));
         for (const a of usageRes.agents) {
           t.append(el("div", { class: "trk", role: "row" },
             el("div", { role: "rowheader" }, el("b", { text: a.name }), el("small", { text: a.role })),
-            el("div", { role: "cell", text: a.model || "—" }),
-            el("div", { role: "cell", text: a.tokensIn || "—" }),
-            el("div", { role: "cell", text: a.tokensOut || "—" }),
-            el("div", { role: "cell", text: a.cost ? `$${a.cost.toFixed(4)}` : "—" })
+            el("div", { role: "cell", text: a.model || "Unknown" }),
+            el("div", { role: "cell", text: a.tokensIn ?? "Unknown" }),
+            el("div", { role: "cell", text: a.tokensOut ?? "Unknown" }),
+            el("div", { role: "cell", text: a.cost == null ? "Unknown" : `${a.cost.toFixed(4)}` })
           ));
         }
+      } else {
+        t.append(el("div", { class: "idle", text: "No verified per-agent feedback usage records." }));
       }
 
     } catch (e) {
@@ -847,24 +892,23 @@
       header.append(renderStateBadge(detail.state));
       content.append(header);
 
-      // Actions for deliveries
-      if (type !== "fix" && [FEEDBACK_STATES.delivered, FEEDBACK_STATES.feedback_given].includes(detail.state)) {
-        const actions = el("div", { class: "fb-actions" });
-        actions.append(el("button", { class: "primary small", text: "Accept", onclick: () => submitFeedback(id, "approve", "") }));
-        actions.append(el("button", { class: "ghost small", text: "Request changes", onclick: () => promptFeedback(id, "changes") }));
-        actions.append(el("button", { class: "ghost small", text: "Discuss", onclick: () => promptFeedback(id, "discuss") }));
-        content.append(actions);
+      // Feedback actions stay unavailable until the canonical correction-task path is implemented and verified.
+      if (type !== "fix" && detail.feedbackActionsEnabled !== true) {
+        content.append(el("div", { class: "idle", text: detail.feedbackActionReason || "Feedback submission is paused until canonical AI Org correction dispatch is verified." }));
       }
 
-      // Preview link
+      // Only a successful preview deployment is a founder-test link. A PR URL is not a product preview.
       if (detail.previewUrl) {
-        content.append(el("a", { class: "primary", href: detail.previewUrl, target: "_blank", rel: "noopener", text: "Open preview to test" }));
+        content.append(el("a", { class: "primary", href: detail.previewUrl, target: "_blank", rel: "noopener", text: "Open verified product preview" }));
+      } else if (detail.pullRequestUrl) {
+        content.append(el("p", { class: "small muted", text: "No verified preview deployment is attached. The pull request page is not a product test preview." }));
+        content.append(el("a", { class: "linkish", href: detail.pullRequestUrl, target: "_blank", rel: "noopener", text: "Open pull request (evidence only)" }));
       }
 
       // QA section
       if (detail.qa) {
         const qa = el("details", { open: true });
-        qa.append(el("summary", { text: `QA: ${detail.qa.status}` }));
+        qa.append(el("summary", { text: detail.qa.verified ? `QA: ${detail.qa.status}` : `QA report: ${detail.qa.status} (unverified)` }));
         qa.append(el("pre", { text: detail.qa.summary }));
         if (detail.qa.details?.length) {
           qa.append(el("small", { text: detail.qa.details.map(d => `${d.at}: ${d.text}`).join("\n") }));
@@ -875,30 +919,30 @@
       // Review section
       if (detail.review) {
         const rev = el("details", { open: true });
-        rev.append(el("summary", { text: `Review: ${detail.review.verdict}` }));
+        rev.append(el("summary", { text: detail.review.verified ? `Review: ${detail.review.verdict}` : `Review report: ${detail.review.verdict} (unverified)` }));
         rev.append(el("pre", { text: detail.review.summary }));
         content.append(rev);
       }
 
       // Fix progress (for fix detail)
       if (detail.task) {
-        content.append(el("h4", { text: "Fix task" }));
+        content.append(el("h4", { text: "Reported task breakdown (unverified)" }));
         content.append(el("pre", { text: detail.task.text || detail.task.raw }));
       }
       if (detail.devProgress?.length) {
-        content.append(el("h4", { text: "Dev progress" }));
+        content.append(el("h4", { text: "Dev progress reports (unverified)" }));
         for (const d of detail.devProgress) {
           content.append(el("pre", { class: "small", text: d.text || d.raw }));
         }
       }
       if (detail.qaResults?.length) {
-        content.append(el("h4", { text: "QA results" }));
+        content.append(el("h4", { text: "QA reports (unverified)" }));
         for (const q of detail.qaResults) {
           content.append(el("pre", { class: "small", text: q.text || q.raw }));
         }
       }
       if (detail.review?.length) {
-        content.append(el("h4", { text: "Review" }));
+        content.append(el("h4", { text: "Review reports (unverified)" }));
         for (const r of detail.review) {
           content.append(el("pre", { class: "small", text: r.text || r.raw }));
         }
@@ -970,7 +1014,7 @@
     clearInterval(pollTimer); poll(); pollTimer = setInterval(poll, cfg.boardRefreshMs);
     $("#usage").replaceChildren(); $("#usageNote").textContent = ""; $("#usageErr").textContent = "";
     $("#founderUsage").textContent = "Consumption is loading.";
-    loadTeam(); loadUsage(); $("#changesDiff").hidden = true; loadChanges();
+    loadTeam(); loadQualification(); loadUsage(); $("#changesDiff").hidden = true; loadChanges();
   }
   async function reloadConfig(selectId) {
     cfg = await api("/api/config");
@@ -997,7 +1041,7 @@
     $("#providerPick").value = store.get("studio.provider", "nvidia");
     if (!$("#providerPick").value) $("#providerPick").value = "nvidia";
     loadModels($("#providerPick").value);
-    if (!["claude", "codex", "other"].includes(engine)) engine = "claude";
+    if (engine !== "other" && !cfg.terminals.some((t) => t.id === engine)) engine = "other";
     await reloadConfig();
   })();
 })();

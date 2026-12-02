@@ -1,0 +1,12 @@
+name: AI Org connectivity
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    uses: appsworld2027/parent-plus-ai-org/.github/workflows/handbook-connectivity.yml@c80a9a79f03657883275677f80c07f3806532a14
+    with:
+      handbook_ref: c80a9a79f03657883275677f80c07f3806532a14

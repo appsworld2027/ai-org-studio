@@ -13,22 +13,26 @@ import { startFakeModels } from "./fake/models.mjs";
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || "playwright");
 const results = []; let failed = 0;
-const check = async (id, name, fn) => { try { await fn(); results.push(`PASS ${id} ${name}`); } catch (e) { failed++; results.push(`FAIL ${id} ${name}: ${e.message.split("\n")[0]}`); } };
+const check = async (id, name, fn) => { try { await fn(); results.push(`PASS ${id} ${name}`); } catch (e) { failed++; results.push(`FAIL ${id} ${name}: ${e.message}`); } };
 const assert = (c, m) => { if (!c) throw new Error(m); };
 const freePort = () => new Promise((ok) => { const s = net.createServer(); s.listen(0, "127.0.0.1", () => { const p = s.address().port; s.close(() => ok(p)); }); });
 const rawGet = (port, path, cookie) => new Promise((ok) => { const s = net.connect(port, "127.0.0.1", () => s.write(`GET ${path} HTTP/1.1\r\nHost: 127.0.0.1\r\n${cookie ? `Cookie: studio_key=${cookie}\r\n` : ""}Connection: close\r\n\r\n`)); let d = ""; s.on("data", (x) => (d += x)); s.on("end", () => ok(d.split(" ")[1])); });
 
-// The whole test run lives next to the code, not in the temp folder: Codex's sandbox hides the temp folder from the
-// commands it runs (real products live in ~/studio-products, so real use is unaffected).
+// The whole test run lives next to the code so deterministic stand-in engines can access the temporary fixtures.
+// Real products live in ~/studio-products, so real use is unaffected.
 const tmp = mkdtempSync(join(ROOT, ".e2e-run-"));
 const home = join(tmp, "studio-home"); mkdirSync(home);
 // A real git repo stands in for the product (so prototypes come from git, as in real use).
 const prod = join(tmp, "parent-plus"); mkdirSync(join(prod, "founders/prototypes"), { recursive: true });
 writeFileSync(join(prod, "founders/prototypes/ParentPlus_Coach_Tutor_App.html"), readFileSync(join(ROOT, "e2e/product/founders/prototypes/ParentPlus_Coach_Tutor_App.html")));
 writeFileSync(join(prod, "README.md"), "# Parent Plus\nCoach and parent app.\n");
+mkdirSync(join(prod, ".ai-org"), { recursive: true });
+writeFileSync(join(prod, ".ai-org", "manifest.json"), JSON.stringify({
+  executionPolicy: { enabled: true, allowedEngines: ["free"], allowPaidFallback: false }
+}));
 const git = (...a) => execFileSync("git", ["-C", prod, ...a], { stdio: "ignore" });
 git("init", "-q", "-b", "main"); git("add", "-A"); git("-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "init");
-writeFileSync(join(home, "team.json"), JSON.stringify({ "parent-plus": { availability: { "claude:opus": false, "claude:sonnet": false, "claude:haiku": false, "codex:default": false, "free:nemotron": true, "free:mistral": true } } }));
+writeFileSync(join(home, "team.json"), JSON.stringify({ "parent-plus": { availability: { "free:gpt-oss-120b": true, "free:qwen-3.8-27b": true } } }));
 writeFileSync(join(home, "products.json"), JSON.stringify({ products: [{ id: "parent-plus", name: "Parent Plus", repo: "appsworld2027/Parent-plus-", dir: prod, productionUrl: "", backlog: "docs/product/BACKLOG.md", prototypes: ["founders/prototypes/ParentPlus_Coach_Tutor_App.html"] }] }));
 
 // Stand-in AI model (OpenAI-compatible): first answers with a file read, then a file write (needs approval), then text.
@@ -59,8 +63,7 @@ const port = await freePort();
 const failFlag = join(tmp, "gh-down");
 const fakeEngine = (name) => `printf '${name} ready (mode=%s, product=%s) model=%s effort=%s\\n' "$STUDIO_MODE" "$STUDIO_PRODUCT" "$STUDIO_MODEL" "$STUDIO_EFFORT"; while IFS= read -r line; do line=$(printf '%s' "$line" | sed -e 's/\\x1b\\[200~/<paste>/g' -e 's/\\x1b\\[201~/<\\/paste>/g'); printf '${name} heard: %s\\n' "$line"; printf '%s\\n' "$line" >> "$STUDIO_HEARD_FILE"; done`;
 const TOKEN = "e2e-test-key-0123456789";
-// Claude Code / Codex for the chat checks: the REAL programs when STUDIO_REAL_CLAUDE / STUDIO_REAL_CODEX point at them
-// (CI installs them), talking to stand-in model servers; otherwise small recorded stand-ins (e2e/fake/claude, codex).
+// The harness always uses deterministic CLI stand-ins; real subscription CLIs are never permitted.
 const anthropicPort = await freePort(), openaiPort = await freePort();
 
 const engineHome = join(tmp, "engine-home"); mkdirSync(join(engineHome, ".codex"), { recursive: true });
@@ -76,11 +79,10 @@ writeFileSync(join(gitShimDir, "git"), readFileSync(join(ROOT, "e2e/fake/git")),
 const realGit = execFileSync("which", ["git"], { encoding: "utf8" }).trim();
 execFileSync("git", ["-C", garageDir, "remote", "set-url", "origin", "https://github.com/example/studio-private-fixture.git"]);
 const fakeModels = startFakeModels({ anthropicPort, openaiPort, projectDir: prod, garageDir: join(garageDir, "parent-plus") });
-// No pre-trust here: the Studio itself must mark the product folder trusted for Claude Code and Codex.
-const realClaude = process.env.STUDIO_REAL_CLAUDE || "", realCodex = process.env.STUDIO_REAL_CODEX || "";
-const env = { ...process.env, PATH: gitShimDir + ":" + process.env.PATH, REAL_GIT: realGit, FAKE_GARAGE_ROOT: garageDir, FAKE_GARAGE_REMOTE: garageRemote, HOME: engineHome, ANTHROPIC_BASE_URL: `http://127.0.0.1:${anthropicPort}`, ANTHROPIC_API_KEY: "sk-ant-test", STUDIO_ALLOW_PAID_APIS: "1" /* stand-in model servers only; the default block is covered in test/billing.test.mjs */, CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1", FAKE_OPENAI_KEY: "test",
-  STUDIO_CLAUDE_BIN: realClaude || join(ROOT, "e2e/fake/claude"), STUDIO_CODEX_BIN: realCodex || join(ROOT, "e2e/fake/codex"),
-  STUDIO_CODEX_CONFIG: ['model_provider="fake"', 'model_providers.fake.name="fake"', `model_providers.fake.base_url="http://127.0.0.1:${openaiPort}/v1"`, 'model_providers.fake.env_key="FAKE_OPENAI_KEY"', 'model_providers.fake.wire_api="responses"', 'model_providers.fake.supports_websockets=false', 'model="gpt-fake"'].join("\n"), STUDIO_HOME: home, STUDIO_GARAGE: garageDir, STUDIO_GARAGE_REPO: "appsworld2027/studio-garage", FAKE_GARAGE_DIR: join(garageDir, "parent-plus"), STUDIO_PORT: String(port), STUDIO_HOST: "127.0.0.1", STUDIO_TOKEN: TOKEN, STUDIO_GH: join(ROOT, "e2e/fake/gh"),
+// Isolated compatibility coverage uses fake CLI binaries only; no real subscription CLI or account is permitted.
+const env = { ...process.env, PATH: gitShimDir + ":" + process.env.PATH, REAL_GIT: realGit, FAKE_GARAGE_ROOT: garageDir, FAKE_GARAGE_REMOTE: garageRemote, HOME: engineHome, ANTHROPIC_BASE_URL: `http://127.0.0.1:${anthropicPort}`, ANTHROPIC_API_KEY: "sk-ant-test", NODE_ENV: "test", STUDIO_TEST_MODE: "1", STUDIO_E2E_FAKE_ENGINES: "1", STUDIO_TEST_FREE_WORKER_AVAILABLE: "1", CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1", FAKE_OPENAI_KEY: "test",
+  STUDIO_CLAUDE_BIN: join(ROOT, "e2e/fake/claude"), STUDIO_CODEX_BIN: join(ROOT, "e2e/fake/codex"),
+  STUDIO_CODEX_CONFIG: ['model_provider="fake"', 'model_providers.fake.name="fake"', `model_providers.fake.base_url="http://127.0.0.1:${openaiPort}/v1"`, 'model_providers.fake.env_key="FAKE_OPENAI_KEY"', 'model_providers.fake.wire_api="responses"', 'model_providers.fake.supports_websockets=false', 'model="gpt-fake"'].join("\n"), STUDIO_HOME: home, STUDIO_GARAGE: garageDir, STUDIO_GARAGE_REPO: "example/studio-private-fixture", FAKE_GARAGE_DIR: join(garageDir, "parent-plus"), STUDIO_PORT: String(port), STUDIO_HOST: "127.0.0.1", STUDIO_TOKEN: TOKEN, STUDIO_GH: join(ROOT, "e2e/fake/gh"),
   STUDIO_CONFIG: join(tmp, "none.json"), FAKE_GH_FAIL: failFlag, STUDIO_BOARD_TTL_MS: "500", STUDIO_POLL_MS: "1000", STUDIO_WORKSPACE: join(tmp, "ws"),
   STUDIO_HEARD_FILE: join(tmp, "heard.txt"), STUDIO_CMD_CLAUDE: fakeEngine("CLAUDE"), STUDIO_CMD_CODEX: fakeEngine("CODEX"), WEB_HOST: "", CODESPACE_NAME: "", STUDIO_PUBLIC_URL: "" };
 const srv = spawn(process.execPath, [join(ROOT, "server/server.mjs")], { env, stdio: ["ignore", "pipe", "pipe"] });
@@ -127,7 +129,7 @@ try {
     assert(/401/.test(await upgrade(`https://${port}-cs-1.cloudshell.dev.evil.example`)), "look-alike domain refused");
     assert(/401/.test(await upgrade("https://evil.example")), "other site refused");
   });
-  await check("ST-01", "layout: product picker, three AI choices on the left, four tabs on the right", async () => {
+  await check("ST-01", "isolated test layout: product picker, fake legacy fixtures and app tabs", async () => {
     await page.waitForSelector(".eng[data-eng=claude]");
     assert((await page.$eval("#productPick", (s) => s.selectedOptions[0].textContent)) === "Parent Plus", "product shown");
     for (const n of ["Claude Code", "Codex", "Other models"]) assert(await page.isVisible(`.eng:has-text("${n}")`), `engine ${n}`);
@@ -143,14 +145,15 @@ try {
 
   // The terminal is now an advanced view behind "Terminal view"; the default for Claude Code / Codex is the chat.
   const openTerm = async (eng) => { await page.click(`.eng[data-eng=${eng}]`); await page.waitForSelector("#ePane:not([hidden])"); await page.click("#eAdvanced"); await page.waitForSelector("#termPane:not([hidden])"); };
-  await check("ST-02", "Claude Code terminal view (advanced) starts for this product and receives typing", async () => {
+  await check("ST-02", "test-only Claude compatibility fixture starts and receives typing", async () => {
+    await page.click(".eng[data-eng=claude]");
     assert(await page.isVisible("#ePane") && await page.isHidden("#termPane"), "Claude Code opens as a chat, not a terminal");
     await page.click("#eAdvanced"); await page.waitForSelector("#termPane:not([hidden])");
     await waitTerm(/CLAUDE ready \(mode=new, product=Parent Plus\)/);
     await page.click("#term"); await page.keyboard.type("what is next on the backlog"); await page.keyboard.press("Enter");
     await waitTerm(/CLAUDE heard: what is next on the backlog/);
   });
-  await check("ST-03", "Codex screen starts; switching back keeps Claude's chat", async () => {
+  await check("ST-03", "test-only Codex compatibility fixture starts; switching preserves the other test chat", async () => {
     await openTerm("codex"); await waitTerm(/CODEX ready/);
     await openTerm("claude"); await waitTerm(/CLAUDE heard: what is next on the backlog/);
   });
@@ -175,7 +178,7 @@ try {
     await page.waitForSelector("#eMsgs .approve button:has-text('Allow')", { timeout: 20000 });
     assert(/dark mode/i.test(await chatText()), "reply text streamed into the chat");
     assert(await page.isVisible("#eMsgs .msg.ai b"), "markdown bold rendered");
-    assert(/Allow Claude Code to change files\?/.test(await chatText()), "plain-language permission card");
+    assert(/Allow Claude Code \(test fixture\) to change files\?/.test(await chatText()), "plain-language permission card");
     assert(!existsSync(join(prod, "docs/claude-idea.md")), "nothing written before Allow");
     await page.click("#eMsgs .approve button:has-text('Allow')");
     await page.waitForSelector("#eMsgs .ask .opt", { timeout: 20000 });
@@ -201,7 +204,7 @@ try {
     await page.waitForFunction(() => document.querySelectorAll("#eModel option").length >= 1, null, { timeout: 15000 });
     await page.click("#eNew"); await page.fill("#eAsk", "Create the file please"); await page.press("#eAsk", "Enter");
     await page.waitForSelector("#eMsgs .approve button:has-text('Allow')", { timeout: 25000 });
-    assert(/Allow Codex to run this\?/.test(await chatText()), "plain-language run permission");
+    assert(/Allow Codex \(test fixture\) to run this\?/.test(await chatText()), "plain-language run permission");
     await page.click("#eMsgs .approve button:has-text('Allow')");
     await page.waitForSelector("#eMsgs .msg.ai b:has-text('made-by-codex.txt')", { timeout: 30000 });
     assert(existsSync(join(prod, "made-by-codex.txt")), "command ran after Allow");
@@ -245,8 +248,8 @@ try {
     assert(!/\/bin\/bash -lc/.test(all), "no raw shell wrapper");
     const out = await page.$eval("#eMsgs .step[data-kind=read] .res pre", (p) => p.textContent).catch(() => "");
     assert(/Coach and parent app/.test(out), `command output kept: ${out}`);
-    // Real Codex only offers its plan tool to OpenAI's own models, so the checklist is checked with the recorded stand-in.
-    if (!realCodex) assert(/Read the README/.test(await page.textContent("#ePlan")), `plan checklist: ${await page.textContent("#ePlan")}`);
+    // The deterministic stand-in must always return the plan checklist.
+    assert(/Read the README/.test(await page.textContent("#ePlan")), `plan checklist: ${await page.textContent("#ePlan")}`);
     assert(/memory used/.test(await page.getAttribute("#eMeta .ctx", "aria-label")), "memory meter");
     if (process.env.STUDIO_SHOTS) await page.screenshot({ path: join(process.env.STUDIO_SHOTS, "v21-codex.png") });
   });
@@ -345,9 +348,9 @@ try {
   await check("ST-39", "Phone: the Studio fits a phone screen (chat on top, test screen below, tabs scroll)", async () => {
     const m = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
     await m.addCookies([{ name: "studio_key", value: TOKEN, url: base }]); const ph = await m.newPage(); await ph.goto(base);
-    await ph.waitForSelector("#ePane:not([hidden]), #chatPane:not([hidden])");
+    await ph.waitForSelector("#chatPane:not([hidden]) #btnSend:visible");
     const w = await ph.evaluate(() => document.documentElement.scrollWidth); assert(w <= 392, `no sideways scrolling: ${w}px`);
-    assert(await ph.isVisible("#eSend, #btnSend") && await ph.isVisible("#tab-app"), "composer and tabs visible");
+    assert(await ph.isVisible("#chatPane #btnSend") && await ph.isVisible("#tab-app"), "active composer and tabs visible");
     await m.close();
   });
   await check("ST-28", "sign-in status: shows who is signed in or offers the official sign-in", async () => {
@@ -361,7 +364,12 @@ try {
     await page.click(".eng[data-eng=other]"); await page.waitForSelector("#chatPane:not([hidden])");
     await page.click("#btnKeys"); await page.selectOption("#kProvider", "custom");
     await page.fill("#kBase", `http://127.0.0.1:${modelPort}/v1`); await page.fill("#kKey", "bad-key"); await page.click("#kSave");
-    await page.waitForFunction(() => /rejected/.test(document.querySelector("#kStatus").textContent), null, { timeout: 8000 });
+    try {
+      await page.waitForFunction(() => /rejected/.test(document.querySelector("#kStatus").textContent), null, { timeout: 8000 });
+    } catch (error) {
+      const status = await page.locator("#kStatus").textContent().catch(() => "<missing>");
+      throw new Error(`custom provider rejection diagnostic: status=${status}; testMode=${env.STUDIO_TEST_MODE}; modelPort=${modelPort}; modelLog=${JSON.stringify(modelLog)}; server=${srvOut.slice(-1600)}; wait=${error.message}`);
+    }
     await page.fill("#kKey", "good-key"); await page.click("#kSave");
     await page.waitForFunction(() => /2 models available/.test(document.querySelector("#kStatus").textContent), null, { timeout: 8000 });
     await page.click("#formKeys button[value=cancel]");
@@ -386,6 +394,8 @@ try {
     assert(call.auth === "Bearer good-key" && call.body.model === "test/model-a" && /Parent Plus/.test(call.body.messages[0].content), "model got key, model id and the product rules");
   });
   await check("ST-17", "Other models: conversations are saved and reopen after a reload", async () => {
+    // The visible reply can precede the durable save and Garage checkpoint.
+    await page.waitForSelector("#btnSend:enabled");
     await page.reload(); await page.waitForSelector("#chatPane:not([hidden])");
     await page.waitForSelector(".msg.me:has-text('Write down my dark mode idea')", { timeout: 8000 });
     assert(await page.isVisible(".msg.ai:has-text('I read the README')"), "assistant reply restored");
@@ -405,12 +415,14 @@ try {
     await page.reload(); await page.waitForSelector(".ask.done .opt.chosen", { timeout: 8000 });
   });
   await check("ST-21", "model picker in the text box: switching model applies to the open chat (like Cursor)", async () => {
-    await page.selectOption("#modelPick", "test/model-b"); await page.waitForTimeout(400);
+    await page.waitForSelector("#btnSend:enabled");
+    const before = modelLog.length;
+    await page.selectOption("#modelPick", "test/model-b");
     await page.fill("#ask", "Write down my dark mode idea again"); await page.keyboard.press("Enter");
     await page.waitForSelector(".toolcard.ask button:has-text('Allow')", { timeout: 8000 }); await page.click(".toolcard.ask button:has-text('Allow')");
-    await page.waitForFunction(() => document.querySelectorAll(".msg.ai").length >= 3, null, { timeout: 8000 });
-    const last = modelLog.filter((l) => l.path === "/v1/chat/completions").at(-1);
-    assert(last.body.model === "test/model-b", `model used: ${last.body.model}`);
+    await page.waitForSelector("#btnSend:enabled", { timeout: 8000 });
+    const calls = modelLog.slice(before).filter((l) => l.path === "/v1/chat/completions");
+    assert(calls.length > 0 && calls.every(l => l.body.model === "test/model-b"), `models used for new turn: ${calls.map(l => l.body.model).join(", ")}`);
   });
   await check("ST-09", "no app link → Prototype tab is the default and shows the HTML prototype from git", async () => {
     const ctx2 = await browser.newContext(); const p2 = await ctx2.newPage(); await p2.goto(`${base}/?k=${TOKEN}`);
@@ -439,22 +451,32 @@ try {
     await waitTerm(/CODEX ready \(mode=continue, product=Parent Plus\) model=gpt-5.5/);
     await page.click(".eng[data-eng=other]");
   });
-  await check("ST-23", "Team table: each AI Org agent gets a model, reviewers differ from the builder, override works", async () => {
-    await page.click("#tab-agents"); await page.waitForSelector("#team select[data-slug=dev-coder]", { timeout: 10000 });
-    const auto = await page.$$eval("#team select", (s) => Object.fromEntries(s.map((x) => [x.dataset.slug, x.options[0].textContent])));
-    assert(auto["dev-coder"] && auto["rex-reviewer"] && auto["dev-coder"] !== auto["rex-reviewer"], `dev vs rex: ${auto["dev-coder"]} / ${auto["rex-reviewer"]}`);
-    await page.selectOption("#team select[data-slug=maya-ai-pm]", "free:mistral");
-    await page.waitForFunction(() => document.querySelector("#team select[data-slug=maya-ai-pm]").value === "free:mistral", null, { timeout: 8000 });
-    for (let i = 0; i < 40 && !JSON.parse(readFileSync(join(home, "team.json")))["parent-plus"]?.overrides?.["maya-ai-pm"]; i++) await page.waitForTimeout(150);
-    const saved = JSON.parse(readFileSync(join(home, "team.json"))); assert(saved["parent-plus"].overrides["maya-ai-pm"] === "free:mistral", "override saved");
+  await check("ST-23", "Team table: stays fail-closed without verified worker eligibility and separates local key status", async () => {
+    await page.click("#tab-agents");
+    await page.waitForFunction(() => ["dev-coder", "rex-reviewer"].every(slug => {
+      const select = document.querySelector(`#team select[data-slug="${slug}"]`);
+      return select && select.disabled === true;
+    }), null, { timeout: 10000 });
+    const availText = await page.textContent("#teamAvail");
+    assert(/NOT VERIFIED — agent dispatch is paused/i.test(availText), `expected unverified worker banner: ${availText}`);
+    assert(/provider eligibility remains unverified|does not prove provider billing/i.test(availText), `expected separate local key notice: ${availText}`);
+    const noteText = await page.textContent("#teamNote");
+    assert(/(dispatchEligible=false|Authoritative worker policy unavailable)/i.test(noteText) && /Local key presence is displayed separately/i.test(noteText), `expected fail-closed note: ${noteText}`);
+    const devChoices = await page.$$eval("#team select[data-slug=dev-coder] option", o => o.map(x => x.value));
+    const rexChoices = await page.$$eval("#team select[data-slug=rex-reviewer] option", o => o.map(x => x.value));
+    assert(devChoices.length === 1 && devChoices[0] === "", `dev choices must stay empty when unverified: ${devChoices}`);
+    assert(rexChoices.length === 1 && rexChoices[0] === "", `rex choices must stay empty when unverified: ${rexChoices}`);
+    const teamText = await page.textContent("#team");
+    assert(/Approved builder model unavailable; build must pause\./.test(teamText) && /Independent reviewer model unavailable; review must pause, not use the builder\./.test(teamText), "expected fail-closed why messages");
   });
   await check("ST-10", "Agents tab shows the live board from GitHub", async () => {
     await page.click("#tab-agents");
-    await page.waitForSelector("#tracks .trk:not(.head)", { timeout: 8000 });
+    await page.waitForFunction(() => [...document.querySelectorAll("#tracks .trk:not(.head) .name")].some(node => /overdue fees/i.test(node.innerText) && /Quinn, test author/.test(node.innerText)), null, { timeout: 10000 });
     const rows = await page.$$eval("#tracks .trk:not(.head) .name", (n) => n.map((x) => x.innerText));
-    assert(rows.some((r) => /overdue fees/i.test(r) && /Quinn, tester/.test(r)), `fees row with Quinn: ${rows.join(" | ")}`);
-    assert(rows.some((r) => /shipped/.test(r)), "shipped row");
-    assert((await page.$$("#tracks .st.agent")).length >= 1, "animated 'agent working' cell");
+    assert(rows.some((r) => /overdue fees/i.test(r) && /Quinn, test author/.test(r)), `fees row with Quinn: ${rows.join(" | ")}`);
+    assert(rows.some((r) => /Backlog marked done — integration not verified/.test(r)), "checked backlog is reported, not verified delivery");
+    assert(await page.isVisible("#founderReportedDone"), "founder dashboard explains unverified completion");
+    assert((await page.$$("#tracks .st.agent")).length >= 1, "agent assignment cell");
     assert((await page.$$("#feed a")).length >= 3, "feed");
     assert(await page.isHidden("#noAiOrg"), "AI Org detected");
     const modelCard = page.locator('.usage-card:has-text("test/served-model")').filter({ hasText: "Requested test/model-a" });
@@ -480,6 +502,61 @@ try {
     assert(existsSync(join(tmp, "ws/demo-app/.git")), "repo copied into the Studio workspace");
     await openTerm("claude"); await waitTerm(/CLAUDE ready \(mode=new, product=Demo-App\)/);
     await page.selectOption("#productPick", "parent-plus"); await waitTerm(/CLAUDE heard|CLAUDE ready/);
+  });
+  await check("ST-40", "Founder Inbox dispatches an idempotent free-only task to Parent Plus", async () => {
+    const inbox = page.locator("#founder-inbox-dialog");
+    const privateFixture = JSON.parse(execFileSync(join(ROOT, "e2e/fake/gh"), ["api", "repos/appsworld2027/Parent-plus-"], { encoding: "utf8" }));
+    assert(privateFixture.private === true, "fake GitHub metadata marks the registered Parent Plus fixture private");
+    const gate = await page.evaluate(async () => {
+      const response = await fetch("/api/founder-inbox");
+      return { status: response.status, data: await response.json() };
+    });
+    assert(gate.status === 200 && gate.data.executionEnabled === true,
+      `Founder Inbox gate: HTTP ${gate.status}; reason=${gate.data.executionReason || gate.data.message}; products=${JSON.stringify(gate.data.products)}`);
+    let submittedPayload = null;
+    const captureRequest = request => {
+      if (request.url().endsWith("/api/founder-inbox") && request.method() === "POST") {
+        try { submittedPayload = request.postDataJSON(); } catch {}
+      }
+    };
+    page.on("request", captureRequest);
+    try {
+      await page.getByRole("button", { name: "Founder Inbox" }).click();
+      await page.waitForFunction(() => document.querySelector("#founder-inbox-dialog")?.open, null, { timeout: 3000 });
+      await page.waitForFunction(() => [...document.querySelectorAll("#founder-inbox-product option")].some(option => option.value === "parent-plus"), null, { timeout: 8000 });
+      const parentPlusOptionCount = await inbox.locator('option[value="parent-plus"]').count();
+      const inboxState = await inbox.innerText();
+      assert(parentPlusOptionCount === 1, `only a GitHub-verified private product repository is dispatchable; options=${parentPlusOptionCount}; state=${inboxState}`);
+      await inbox.getByLabel("Product repository").selectOption("parent-plus");
+      await inbox.getByLabel("Task title").fill("E2E founder request");
+      await inbox.getByLabel("Requested outcome").fill("Review the registration journey and report its top three edge cases.");
+      await inbox.getByRole("button", { name: "Send to AI Org" }).click();
+      await page.waitForFunction(() => document.querySelector("#founder-inbox-dialog")?.innerText.includes("worker execution is not yet verified"), null, { timeout: 12000 });
+      assert(await inbox.getByText("Open AI Org issue #500").isVisible(), "GitHub issue link displayed");
+      assert(submittedPayload?.requestId, "the browser submitted a stable idempotency key");
+      const firstIssues = JSON.parse(readFileSync(join(home, "fake-dispatched-issues.json"), "utf8"));
+      assert(firstIssues.length === 1, "one GitHub issue created");
+      assert(firstIssues[0].labels.some(label => label.name === "ai:discovery"), "AI discovery stage label applied");
+      assert(firstIssues[0].labels.some(label => label.name === "engine:free"), "canonical free-only engine label applied");
+      assert(/^Feature slug: studio-[a-f0-9]{64}$/m.test(firstIssues[0].body), "worker has stable feature assignment");
+      assert(firstIssues[0].body.toLowerCase().includes("approved free-only ai org router") && firstIssues[0].body.toLowerCase().includes("no paid model, paid api, paid fallback"), "free-only execution constraints persisted");
+      const replay = await page.evaluate(async payload => {
+        const response = await fetch("/api/founder-inbox", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
+        return { status: response.status, data: await response.json() };
+      }, submittedPayload);
+      assert(replay.status >= 200 && replay.status < 300, `same request ID retry accepted: HTTP ${replay.status}`);
+      assert(replay.data.task.githubIssueNumber === 500, "retry resolves to the original GitHub issue");
+      const replayedIssues = JSON.parse(readFileSync(join(home, "fake-dispatched-issues.json"), "utf8"));
+      assert(replayedIssues.length === 1, "retry does not create a duplicate GitHub issue");
+      const inboxText = await inbox.innerText();
+      assert(!inboxText.includes("Run Maya") && !inboxText.includes("NVIDIA model"), "local synthetic pilot is not exposed as production dispatch");
+    } finally {
+      page.off("request", captureRequest);
+      if (await inbox.count() && await inbox.evaluate(el => el.open).catch(() => false)) {
+        await inbox.getByRole("button", { name: "Close" }).click().catch(() => {});
+        await page.waitForFunction(() => !document.querySelector("#founder-inbox-dialog")?.open, null, { timeout: 3000 }).catch(() => {});
+      }
+    }
   });
   await check("ST-14", "keyboard: tabs reachable with arrow keys, visible focus", async () => {
     await page.focus("#tab-garage"); await page.keyboard.press("ArrowRight");

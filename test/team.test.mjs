@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { plan, needsFromText, parseAgent, ENGINE_MODELS } from "../server/team.mjs";
+import { plan, needsFromText, parseAgent, ENGINE_MODELS, canonicalWorkerModelAvailability } from "../server/team.mjs";
 import { normalizeQuestion, effortFields, runTurn, toolSchemas } from "../server/agent.mjs";
 
 const A = (slug, name, role = "", description = "") => ({ slug, name, role, description });
@@ -12,45 +12,89 @@ const TEAM = [A("maya-ai-pm", "Maya", "AI Product Manager"), A("dev-coder", "Dev
 const all = (ids) => Object.fromEntries(ids.map((i) => [i, true]));
 const pick = (rows, slug) => rows.find((r) => r.slug === slug).pick?.id;
 
-test("only free models: builder and reviewers get DIFFERENT models", () => {
-  const rows = plan({ agents: TEAM, available: all(["free:nemotron", "free:mistral"]) });
-  const dev = pick(rows, "dev-coder");
-  assert.ok(dev);
-  assert.notEqual(pick(rows, "quinn-qa"), dev); assert.notEqual(pick(rows, "rex-reviewer"), dev);
+test("a configured local Groq key never qualifies the canonical worker route", () => {
+  const result = canonicalWorkerModelAvailability({ status: "configured-unverified", dispatchEligible: false }, true);
+  assert.equal(result.keyConfigured, true);
+  assert.equal(result.dispatchEligible, false);
+  assert.equal(result.status, "unverified");
+  assert.ok(Object.values(result.available).every((available) => available === false));
+});
+
+test("only explicit canonical worker eligibility exposes the approved model pool", () => {
+  const result = canonicalWorkerModelAvailability({ status: "verified", dispatchEligible: true }, false);
+  assert.equal(result.keyConfigured, false);
+  assert.equal(result.dispatchEligible, true);
+  assert.equal(result.status, "verified");
+  assert.ok(Object.values(result.available).every((available) => available === true));
+});
+
+test("missing worker policy fails closed even when a local key is configured", () => {
+  const result = canonicalWorkerModelAvailability(null, true);
+  assert.equal(result.keyConfigured, true);
+  assert.equal(result.dispatchEligible, false);
+  assert.ok(Object.values(result.available).every((available) => available === false));
+});
+
+
+const BUILDER = "free:gpt-oss-120b";
+const REVIEWER = "free:qwen-3.8-27b";
+const ALL_FREE = ENGINE_MODELS.map((m) => m.id);
+
+test("agent model pool is strictly Groq free-tier; builders and reviewers differ", () => {
+  assert.ok(ENGINE_MODELS.length >= 2);
+  assert.ok(ENGINE_MODELS.every((m) => m.engine === "free" && m.cost === 0));
+  assert.ok(ENGINE_MODELS.every((m) => m.id.startsWith("free:") && m.model));
+  assert.doesNotMatch(ENGINE_MODELS.map((m) => m.name + " " + m.id).join(" "), /Claude|Codex|NVIDIA|Anthropic|OpenAI API/i);
+  const rows = plan({ agents: TEAM, available: all(ALL_FREE) });
+  assert.equal(pick(rows, "dev-coder"), BUILDER);
+  assert.equal(pick(rows, "quinn-qa"), REVIEWER);
+  assert.equal(pick(rows, "rex-reviewer"), REVIEWER);
   assert.match(rows.find((r) => r.slug === "rex-reviewer").why, /different model from the builder/);
 });
-test("with Claude and Codex: product thinking and coding get the strongest; routine relay gets the fastest", () => {
-  const rows = plan({ agents: TEAM, available: all(ENGINE_MODELS.filter((m) => m.engine !== "free").map((m) => m.id)) });
-  assert.match(pick(rows, "maya-ai-pm"), /opus|codex/);
-  assert.equal(pick(rows, "kiran-pjm-a"), "claude:haiku");
-  assert.notEqual(pick(rows, "rex-reviewer"), pick(rows, "dev-coder"), "reviewer differs from builder");
+
+test("no plan or paid engine can enter the agent assignment pool", () => {
+  const rows = plan({ agents: TEAM, available: all([...ALL_FREE, "claude:opus", "codex:default", "openai:api"]) });
+  assert.ok(rows.every((r) => !r.pick || ENGINE_MODELS.some((m) => m.id === r.pick.id && m.engine === "free" && m.cost === 0)));
 });
-test("a backup is offered when more than one AI is available", () => {
-  const rows = plan({ agents: TEAM, available: all(["claude:sonnet", "free:nemotron", "free:mistral"]) });
-  for (const r of rows) assert.ok(r.fallback && r.fallback.id !== r.pick.id, `${r.slug} has a different backup`);
+
+test("a backup is offered only when it is permitted for the seat", () => {
+  const rows = plan({ agents: TEAM, available: all(ALL_FREE) });
+  for (const r of rows) {
+    if (["dev-coder", "quinn-qa", "rex-reviewer"].includes(r.slug)) {
+      assert.equal(r.fallback, null, `${r.slug} has no other approved seat model`);
+    } else {
+      assert.ok(r.fallback && r.fallback.id !== r.pick.id, `${r.slug} has a different backup`);
+    }
+  }
 });
-test("only one AI available: still works, and says the check uses the same model", () => {
-  const rows = plan({ agents: TEAM, available: all(["free:nemotron"]) });
-  assert.equal(pick(rows, "quinn-qa"), "free:nemotron");
-  assert.match(rows.find((r) => r.slug === "quinn-qa").why, /only one AI/);
+
+test("only one builder model available: independent QA and review pause", () => {
+  const rows = plan({ agents: TEAM, available: all([BUILDER]) });
+  assert.equal(pick(rows, "dev-coder"), BUILDER);
+  for (const slug of ["quinn-qa", "rex-reviewer"]) {
+    assert.equal(pick(rows, slug), undefined);
+    assert.match(rows.find((r) => r.slug === slug).why, /independent reviewer/i);
+  }
 });
 test("nothing available: no crash, plain message", () => {
   const rows = plan({ agents: TEAM, available: {} });
   assert.equal(rows[0].pick, null); assert.match(rows[0].why, /No AI connected/);
 });
-test("user overrides win (if available) and are flagged when they break independence", () => {
-  const avail = all(["free:nemotron", "free:mistral"]);
+test("overrides cannot weaken independence even if the requested model is available", () => {
+  const avail = all(ALL_FREE);
   const base = plan({ agents: TEAM, available: avail });
   const dev = pick(base, "dev-coder");
   const rows = plan({ agents: TEAM, available: avail, overrides: { "rex-reviewer": dev, "maya-ai-pm": "claude:opus" } });
-  assert.equal(pick(rows, "rex-reviewer"), dev); assert.match(rows.find((r) => r.slug === "rex-reviewer").why, /same model as the builder/);
+  assert.equal(pick(rows, "rex-reviewer"), REVIEWER);
+  assert.match(rows.find((r) => r.slug === "rex-reviewer").why, /override rejected/i);
+  assert.equal(rows.find((r) => r.slug === "rex-reviewer").overridden, false);
   assert.notEqual(pick(rows, "maya-ai-pm"), "claude:opus", "an override for an AI you do not have is ignored");
 });
 test("custom agents of any product are matched from their job description", () => {
   assert.ok(needsFromText("Writes database migrations and APIs").coding === 3);
   assert.ok(needsFromText("Reviews pull requests for security").review === 3);
-  const rows = plan({ agents: [A("sec-bot", "Sentinel", "Security Auditor", "Audits code for security issues")], available: all(["free:nemotron", "free:mistral"]) });
-  assert.equal(pick(rows, "sec-bot"), "free:mistral", "the stronger reviewer of the two free models");
+  const rows = plan({ agents: [A("sec-bot", "Sentinel", "Security Auditor", "Audits code for security issues")], available: all(ALL_FREE) });
+  assert.equal(pick(rows, "sec-bot"), REVIEWER, "the stronger reviewer of the two free models");
 });
 test("parseAgent reads AI Org role files", () => {
   const a = parseAgent("---\nslug: dev-coder\nname: Dev\nrole: Coding Specialist\ndescription: Implements one issue.\nmodel: default\n---\n\n# Dev");
@@ -105,4 +149,22 @@ test("dynamic models and family-level reviewer independence work across user-con
   assert.equal(pick(rows, "dev-coder"), "claude:opus");
   const rex = rows.find((r) => r.slug === "rex-reviewer");
   assert.notEqual(rex.pick.family, "claude", "reviewer must use a distinct model family, not another Claude model");
+});
+
+test("builders cannot select the reserved independent reviewer model", () => {
+  const agents = [...TEAM, A("tara-database", "Tara"), A("ravi-integration", "Ravi")];
+  const overrides = Object.fromEntries(["dev-coder", "tara-database", "ravi-integration"].map(slug => [slug, REVIEWER]));
+  const rows = plan({ agents, available: all(ALL_FREE), overrides });
+  for (const slug of Object.keys(overrides)) {
+    assert.equal(pick(rows, slug), BUILDER);
+    assert.match(rows.find(r => r.slug === slug).why, /override rejected/i);
+  }
+  assert.equal(pick(rows, "rex-reviewer"), REVIEWER);
+});
+
+test("reviewer-only connection cannot substitute for an unavailable builder", () => {
+  const rows = plan({ agents: TEAM, available: all([REVIEWER]) });
+  assert.equal(pick(rows, "dev-coder"), undefined);
+  assert.match(rows.find(r => r.slug === "dev-coder").why, /approved builder/i);
+  assert.equal(pick(rows, "rex-reviewer"), REVIEWER);
 });

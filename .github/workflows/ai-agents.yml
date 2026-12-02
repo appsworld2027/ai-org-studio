@@ -14,6 +14,7 @@ permissions:
 
 jobs:
   authorize:
+    if: github.event.repository.private == true && vars.UNATTENDED_AGENTS == 'on'
     runs-on: ubuntu-latest
     outputs:
       allowed: ${{ steps.policy.outputs.allowed }}
@@ -28,7 +29,7 @@ jobs:
       - name: Enforce execution policy
         id: policy
         env:
-          FREE_AVAILABLE: ${{ secrets.NVIDIA_NIM_API_KEY != '' }}
+          FREE_AVAILABLE: ${{ secrets.GROQ_API_KEY != '' && vars.AI_ORG_PROVIDER_ELIGIBILITY != '' }}
         run: |
           node --input-type=module <<'JS'
           import fs from "node:fs";
@@ -79,17 +80,17 @@ jobs:
 
   discovery:
     needs: authorize
-    if: needs.authorize.outputs.allowed == 'true'
+    if: github.event.repository.private == true && vars.UNATTENDED_AGENTS == 'on' && needs.authorize.outputs.allowed == 'true'
 
     permissions:
       contents: read
       issues: write
 
-    uses: appsworld2027/parent-plus-ai-org/.github/workflows/agent-worker.yml@46ab6c4f2e77e8f0a3a733379a0676f370b4198e
+    uses: appsworld2027/parent-plus-ai-org/.github/workflows/agent-worker.yml@c80a9a79f03657883275677f80c07f3806532a14
 
     with:
       number: ${{ inputs.number }}
-      handbook_ref: 46ab6c4f2e77e8f0a3a733379a0676f370b4198e
+      handbook_ref: c80a9a79f03657883275677f80c07f3806532a14
 
     secrets:
-      NVIDIA_NIM_API_KEY: ${{ secrets.NVIDIA_NIM_API_KEY }}
+      GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}

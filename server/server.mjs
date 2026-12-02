@@ -1,12 +1,11 @@
 #!/usr/bin/env node
-// AI Org Studio — server. Product-agnostic: any GitHub repo can be added as a product.
+// AI Org Studio — optional founder visibility/control client for the canonical AI Org runtime.
 // Runs in the user's own cloud machine (Google Cloud Shell, GitHub Codespaces, or any Linux box).
-// Left panel: Claude Code or Codex (their official programs, the user's own login) in a browser terminal,
-//   or "Other models" — a chat the Studio draws itself, on any OpenAI-compatible model (free or paid) with the user's key.
-// Right panel: the product's real app (Vercel) or HTML prototype, and live agent status read from GitHub.
+// Legacy local terminal tabs are separate tools and are not used for this programme. "Other models" is a free-only local helper, not the canonical delivery agent.
+// Right panel: product preview and evidence-backed status; task dispatch requires a verified zero-charge worker receipt.
 import http from "node:http";
 import { readFileSync, writeFileSync, existsSync, mkdirSync, readdirSync, rmSync } from "node:fs";
-import { execFile, spawn, execFileSync as require_execFileSync } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { dirname, join, resolve, extname } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -15,7 +14,9 @@ import pty from "node-pty";
 import { parseBacklog, buildBoard, feedFrom, appTarget, rosterFrom, isAgentEvidenceRun, workflowEvidenceFrom } from "./status.mjs";
 import { makeLedger, summarize } from "./usage.mjs";
 import { makeWorkerUsage } from "./worker-usage.mjs";
-import { feedbackInbox, feedbackDeliveries, feedbackDeliveryDetail, feedbackSubmit, feedbackFixes, feedbackFixDetail, feedbackConflicts, feedbackUsage } from "./feedback.mjs";
+import { makeFounderQuality } from "./founder-quality.mjs";
+import { makeQualificationReader } from "./role-qualification.mjs";
+import { feedbackInbox, feedbackDeliveries, feedbackDeliveryDetail, feedbackFixes, feedbackFixDetail, feedbackConflicts, feedbackUsage } from "./feedback.mjs";
 import { makeStore, expand, repoOf, validUrl, HOME } from "./store.mjs";
 import { PROVIDERS, publicProviders, sortModels } from "./providers.mjs";
 import { providerAllowed, modelAllowed, validProvider, validModel, planEnv, scrubPaidEnv, BLOCKED } from "./billing.mjs";
@@ -24,24 +25,31 @@ import { createFounderPilot } from "./founder-pilot.mjs";
 
 import { createFounderInbox } from "./founder-inbox.mjs";
 import { handleFounderInbox } from "./founder-inbox-http.mjs";
+import { makeRuntimeObserver, makeRuntimeCheckpointStore } from "./runtime-status.mjs";
+import { createGithubTaskAdapter } from "./github-task-adapter.mjs";
+import { dispatchTask } from "./task-dispatch.mjs";
 
 import { makeConnectors, CATALOG } from "./connectors.mjs";
 import { openApps } from "./mcp-client.mjs";
 import { makeGarage } from "./garage.mjs";
+import { prepareGarageTurn, persistGarageTurn, completeGarageTurn } from "./garage-turn.mjs";
 import { makeEngineChats, MODES } from "./engine-chats.mjs";
 import { startCodex } from "./engines/codex.mjs";
 import { UPLOAD_DIR, UPLOAD_MAX, safeUploadName, readRaw, ensureIgnored, pruneUploads } from "./uploads.mjs";
 import { publicUrl, platform } from "./platform.mjs";
-import { ENGINE_MODELS, plan as teamPlanFor, parseAgent } from "./team.mjs";
+import { ENGINE_MODELS, plan as teamPlanFor, parseAgent, canonicalWorkerModelAvailability } from "./team.mjs";
 import { evaluateWorkerPolicy } from "./execution-policy.mjs";
 import { STUDIO_CAPABILITY_PACKS } from "./execution-broker.mjs";
+import { readWorkerPolicy, workerPolicyNote } from "./worker-policy.mjs";
+import { legacyEnginesEnabled } from "./legacy-engine-policy.mjs";
 
 scrubPaidEnv();
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const store = makeStore();
 let localFounderPilot;
 function founderPilotInstance() {
-  if (process.env.STUDIO_LOCAL_PILOT !== "true") return null;
+  // The legacy synthetic NVIDIA pilot is diagnostic-only. It cannot run while canonical GitHub dispatch is active.
+  if (process.env.STUDIO_LOCAL_PILOT !== "true" || process.env.STUDIO_CANONICAL_DISPATCH !== "false") return null;
 
   return localFounderPilot ||= createFounderPilot({
     dir: join(store.dir, "founder-pilot"),
@@ -112,7 +120,7 @@ function rememberPublicUrl(origin) {
 // ---------- static files (whitelist only) ----------
 const TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8" };
 const STATIC = {
-  "/": "public/index.html", "/app.js": "public/app.js", "/chat.js": "public/chat.js", "/echat.js": "public/echat.js", "/styles.css": "public/styles.css", "/founder-inbox.js": "public/founder-inbox.js",
+  "/": "public/index.html", "/app.js": "public/app.js", "/chat.js": "public/chat.js", "/echat.js": "public/echat.js", "/styles.css": "public/styles.css", "/founder-inbox.js": "public/founder-inbox.js", "/founder-quality.js": "public/founder-quality.js",
   "/vendor/xterm.js": "node_modules/@xterm/xterm/lib/xterm.js", "/vendor/xterm.css": "node_modules/@xterm/xterm/css/xterm.css",
   "/vendor/addon-fit.js": "node_modules/@xterm/addon-fit/lib/addon-fit.js", "/vendor/addon-web-links.js": "node_modules/@xterm/addon-web-links/lib/addon-web-links.js",
 };
@@ -128,7 +136,10 @@ const readBody = (req, limit = 1 << 20) => new Promise((ok, fail) => { let d = "
 const run = (cmd, args, opts = {}) => new Promise((ok, fail) => execFile(cmd, args, { timeout: 120000, maxBuffer: 32 << 20, ...opts }, (e, out, err) => e ? fail(new Error((err || e.message).toString().trim().split("\n").slice(-1)[0])) : ok(out)));
 const gh = (args, timeout = 20000) => run(GH, args, { timeout });
 const ghJson = async (path) => JSON.parse(await gh(["api", path]) || "null");
+const founderQuality = makeFounderQuality({ gh, ghJson });
+const observeRuntime = makeRuntimeObserver({ gh: async args => JSON.parse(await gh(args)), checkpoint: makeRuntimeCheckpointStore(garage.dir + "-runtime-local") });
 const workerUsage = makeWorkerUsage({ gh, ghJson });
+const qualificationReader = makeQualificationReader({ gh, ghJson });
 
 // ---------- products ----------
 const products = () => store.products.list();
@@ -159,13 +170,18 @@ async function loadBoard(p) {
   for (const i of issues) if (i.pull_request && prBy[i.number]) Object.assign(i, { branch: prBy[i.number].head.ref, head: prBy[i.number].head });
   const backlog = backlogFile?.content ? parseBacklog(Buffer.from(backlogFile.content, "base64").toString("utf8")) : [];
   const previews = {};
+  const safePreviewUrl = (value) => {
+    try { const u = new URL(value); return u.protocol === "https:" && !!u.hostname && !u.username && !u.password; }
+    catch { return false; }
+  };
   for (const i of issues.filter((x) => x.pull_request && x.labels.some((l) => l.name === "ai:founder-test") && x.head?.sha)) {
     try {
       for (const d of (await ghJson(`${R}/deployments?sha=${i.head.sha}&per_page=5`)) || []) {
-        const st = ((await ghJson(`${R}/deployments/${d.id}/statuses?per_page=5`)) || []).find((s) => s.state === "success" && s.environment_url);
-        if (st) { previews[i.branch] = st.environment_url; break; }
+        if (d.sha !== i.head.sha || !/preview/i.test(String(d.environment || "")) || !Number.isSafeInteger(d.id)) continue;
+        const st = ((await ghJson(`${R}/deployments/${d.id}/statuses?per_page=5`)) || []).find((s) => s.state === "success" && safePreviewUrl(s.environment_url));
+        if (st) { previews[i.head.sha] = st.environment_url; break; }
       }
-    } catch { /* no preview yet */ }
+    } catch { /* no exact-candidate Preview evidence yet */ }
   }
   const wr = runs?.workflow_runs || [], agentRuns = wr.filter(isAgentEvidenceRun).slice(0, 8), jobs = {}, jobDetails = {};
   await Promise.all(agentRuns.map(async (r) => { try { jobDetails[r.id] = ((await ghJson(`${R}/actions/runs/${r.id}/jobs`))?.jobs || []); jobs[r.id] = jobDetails[r.id].flatMap((j) => j.steps || []); } catch { /* tool stays Unknown */ } }));
@@ -192,11 +208,13 @@ function prototype(p, name) {
   }));
 }
 
-// ---------- terminal engines (Claude Code, Codex): official programs, user's own login ----------
-const TERMINAL = {
-  claude: { name: "Claude Code", cmd: process.env.STUDIO_CMD_CLAUDE || `bash ${join(ROOT, "bin/engine.sh")} claude` },
-  codex: { name: "Codex", cmd: process.env.STUDIO_CMD_CODEX || `bash ${join(ROOT, "bin/engine.sh")} codex` },
-};
+// ---------- legacy local terminal engines: separate from canonical AI Org execution ----------
+const LEGACY_ENGINES_ENABLED = legacyEnginesEnabled(process.env);
+const LEGACY_ENGINE_DISABLED = "Legacy Claude/Codex subscription adapters are disabled. Studio uses the free-only canonical AI Org route; local helper choices are advisory only.";
+const TERMINAL = LEGACY_ENGINES_ENABLED ? {
+  claude: { name: "Claude Code (test fixture)", cmd: process.env.STUDIO_CMD_CLAUDE || `bash ${join(ROOT, "e2e/fake/claude")}` },
+  codex: { name: "Codex (test fixture)", cmd: process.env.STUDIO_CMD_CODEX || `bash ${join(ROOT, "e2e/fake/codex")}` },
+} : {};
 const sessions = new Map(); // `${product}:${engine}` -> { term, buf, clients, exited }
 const MAX_BUF = 400_000;
 // Model / effort chosen above the Claude Code or Codex screen (per product + engine), applied on (re)start.
@@ -240,32 +258,32 @@ async function teamAgents(p) {
 }
 async function teamPlan(p) {
   const saved = store.readJson("team.json", {})[p.id] || {};
-  // Default availability: what this machine and configured free providers can run.
-  const has = (bin) => { try { return !!execFileSyncSafe("bash", ["-lc", `command -v ${bin}`]); } catch { return false; } };
-  const nvidia = !!store.keys.get("nvidia")?.key;
-  const groq = !!store.keys.get("groq")?.key;
-  const openrouter = !!store.keys.get("openrouter")?.key;
-  const gemini = !!store.keys.get("gemini")?.key;
-  const available = saved.availability || {
-    "claude:opus": has("claude"),
-    "claude:sonnet": has("claude"),
-    "claude:haiku": has("claude"),
-    "codex:default": has("codex"),
-    "free:nemotron": nvidia,
-    "free:mistral": nvidia,
-    "free:gpt-oss-120b": groq,
-    "free:qwen-3.8-27b": groq,
-    "free:gemma-4-31b": openrouter,
-    "free:gemini-flash": gemini,
-  };
+  // A local key is not proof of a GitHub secret, zero-charge billing, model identity or worker eligibility.
+  const localGroqKeyConfigured = !!store.keys.get("groq")?.key || !!process.env.GROQ_API_KEY;
   let agents = [], error = "";
   try { agents = await teamAgents(p); } catch (e) { error = `Could not read the AI Org team: ${e.message}`; }
+  const workerPolicy = await readWorkerPolicy({ ghJson, readManifest: () => readFileSync(join(p.dir, ".ai-org/manifest.json"), "utf8") });
+  const availability = canonicalWorkerModelAvailability(workerPolicy, localGroqKeyConfigured);
   const dynamicModels = Array.isArray(saved.dynamicModels) ? saved.dynamicModels : [];
-  const rows = teamPlanFor({ agents, available, overrides: saved.overrides || {}, dynamicModels, preferredEngine: saved.preferredEngine || "" });
+  const rows = teamPlanFor({
+    agents,
+    available: availability.available,
+    overrides: saved.overrides || {},
+    dynamicModels,
+    preferredEngine: saved.preferredEngine || ""
+  });
   if (agents.length) { try { garage.publishTeam(p, { rows }); } catch (e) { log(`team export: ${e.message}`); } }
-  return { models: ENGINE_MODELS.map((m) => ({ id: m.id, name: m.name, engine: m.engine, family: m.family, cost: m.cost, available: !!available[m.id] })), rows, error,
+  return {
+    models: ENGINE_MODELS.map((m) => ({
+      id: m.id, name: m.name, cost: m.cost,
+      available: !!availability.available[m.id],
+      keyConfigured: availability.keyConfigured,
+      eligibility: availability.status
+    })),
+    rows, error, workerPolicy,
     preferredEngine: saved.preferredEngine || "",
-    note: `Published to the Garage as ${p.id}/team-models.json for the AI Org router and Studio execution broker.` };
+    note: workerPolicyNote(workerPolicy) + " Local key presence is displayed separately and never establishes provider-enforced zero-charge billing, model identity, adapter qualification or worker dispatch eligibility; Founder Inbox dispatch remains disabled."
+  };
 }
 function workerPolicyFor(p, requestedEngine = "free") {
   let manifest = null;
@@ -287,14 +305,12 @@ function workerPolicyFor(p, requestedEngine = "free") {
     isolatedBrokerReady: true,
   });
 }
-const execFileSyncSafe = (cmd, args) => { try { return require_execFileSync(cmd, args, { encoding: "utf8", timeout: 5000 }).trim(); } catch { return ""; } };
-
 // ---------- "Other models" chat (Studio-drawn) ----------
 const providerConf = (id) => {
-  const def = PROVIDERS[id]; if (!def || !providerAllowed(id)) return null;
+  const def = PROVIDERS[id]; if (!def) return null;
   const saved = store.keys.get(id) || {};
   const base = def.custom ? saved.base : def.base;
-  if (!base) return null;
+  if (!base || !providerAllowed(id, process.env, base)) return null;
   return { id, base, key: saved.key || (def.needsKey ? null : undefined), extraHeaders: id === "openrouter" ? { "HTTP-Referer": "https://github.com/appsworld2027/ai-org-studio", "X-Title": "AI Org Studio" } : {} };
 };
 async function listModels(id) {
@@ -305,7 +321,9 @@ async function listModels(id) {
   const j = await r.json();
   // The Studio's agent needs tool use; drop models that say they cannot do it (OpenRouter publishes this per model).
   const usable = (j.data || j.models || []).filter((m) => !Array.isArray(m.supported_parameters) || m.supported_parameters.includes("tools"));
-  return sortModels(id, usable.map((m) => (m.id || m.name || "").replace(/^models\//, ""))).filter((m) => modelAllowed(id, m));
+  return sortModels(id, usable.map((m) => (m.id || m.name || "").replace(/^models\//, "")), {
+    allowLocalFixture: id === "custom" && providerAllowed(id, process.env, pc.base)
+  }).filter((m) => modelAllowed(id, m, process.env, pc.base));
 }
 function systemPromptFor(p) {
   let rules = ""; try { rules = readFileSync(RULES, "utf8"); } catch { /* none */ }
@@ -316,38 +334,49 @@ const live = new Map(); // `${product}:${chat}` -> { abort, pending: Map(callId 
 const EFFORTS = ["default", "none", "minimal", "low", "medium", "high", "xhigh", "max"];
 async function chatTurn(p, chatId, text, auto, effort, wsEmit) {
   const c = store.chats.get(p.id, chatId); if (!c) throw new Error("Chat not found");
-  await garage.pull();
-  if (!modelAllowed(c.provider, c.model)) throw new Error(BLOCKED);
+  if (!modelAllowed(c.provider, c.model, process.env, store.keys.get(c.provider)?.base)) throw new Error(BLOCKED);
   const pc = providerConf(c.provider); if (!pc) throw new Error("This chat's provider is not set up. Open Keys.");
   if (PROVIDERS[c.provider].needsKey && !pc.key) throw new Error("Add your key for this provider under Keys.");
   const key = `${p.id}:${chatId}`; if (live.get(key)?.abort) throw new Error("Still working on the last message.");
   const L = live.get(key) || { pending: new Map(), clients: new Set() }; live.set(key, L);
-  const ac = new AbortController(); L.abort = ac;
+  const ac = new AbortController(); L.abort = ac; const chatTimer = setTimeout(() => ac.abort(), 90_000);
   const emit = (e) => { if (e.t === "usage") { for (const u of e.models || []) { try { ledger.record({ product: p.id, engine: `free:${c.provider}`, model: u.model, requestedModel: u.requestedModel, modelSource: u.model ? "provider" : "unknown", input: u.input, output: u.output, cache: u.cache, reasoning: u.reasoning, role: "Studio chat" }); } catch { /* ledger is best effort */ } } return; } for (const ws of L.clients) if (ws.readyState === 1) ws.send(JSON.stringify(e)); wsEmit?.(e); };
-  c.messages.push({ role: "user", content: text });
-  if (c.title === "New chat") c.title = text.replace(/\s+/g, " ").slice(0, 60);
-  store.chats.save(p.id, c);
+  const messageStart = c.messages.length;
+  let started = false;
   try {
+    await prepareGarageTurn(garage, emit);
+    if (ac.signal.aborted) return;
+    c.messages.push({ role: "user", content: text });
+    started = true;
+    if (c.title === "New chat") c.title = text.replace(/\s+/g, " ").slice(0, 60);
+    store.chats.save(p.id, c);
     if (effort) { c.effort = effort; }
     // Connected apps (MCP) for this turn; started fresh so new connections apply at once, stopped afterwards.
     L.apps = await openApps(connectors.servers(), { env: ENGINE_ENV, log }).catch(() => ({ tools: [], problems: [], close() {} }));
     if (L.apps.problems.length) emit({ t: "note", message: `Some connected apps did not start: ${L.apps.problems.join("; ").slice(0, 300)}` });
-    await runTurn({ messages: c.messages, provider: pc, model: c.model, effort: c.effort, root: garage.ready() ? { product: p.dir, garage: garage.ensureProduct(p) } : p.dir, systemPrompt: systemPromptFor(p), signal: ac.signal, emit, apps: L.apps.tools,
+    await runTurn({ messages: c.messages, provider: pc, model: c.model, effort: c.effort, root: garage.ready() ? { product: p.dir, garage: garage.ensureProduct(p) } : p.dir, systemPrompt: systemPromptFor(p), signal: ac.signal, emit, apps: L.apps.tools, freeOnly: true, maxRounds: 12,
       auto, approve: (call) => new Promise((ok) => L.pending.set(call.id, ok)),
       askUser: (q) => new Promise((ok) => L.pending.set(q.id, ok)) });
   } catch (e) { if (!ac.signal.aborted) emit({ t: "error", message: e.message }); }
   finally {
-    L.apps?.close(); L.apps = null; L.abort = null; L.pending.clear(); store.chats.save(p.id, c); emit({ t: "idle" });
-    const last = [...c.messages].reverse().find((m) => m.role === "assistant" && m.content);
-    afterTurn(p, c, { engine: `free:${c.provider}`, model: c.model, ask: text, did: last?.content || "" });
+    clearTimeout(chatTimer);
+    L.apps?.close(); L.apps = null; L.pending.clear();
+    const last = c.messages.slice(messageStart).reverse().find((m) => m.role === "assistant" && m.content);
+    await completeGarageTurn({
+      checkpoint: started ? async () => {
+        store.chats.save(p.id, c);
+        return afterTurn(p, c, { engine: `free:${c.provider}`, model: c.model, ask: text, did: last?.content || "" });
+      } : null,
+      emit, release: () => { L.abort = null; emit({ t: "idle" }); }
+    });
   }
 }
 
-// ---------- Claude Code / Codex chats (official programs in structured mode, the user's own login) ----------
+// ---------- legacy engine compatibility harness (fake executables only; normal runtime is hard-disabled) ----------
 const TOOLS_BIN = join(HOME, ".ai-org-studio/tools/node_modules/.bin");
 // GH_NO_UPDATE_NOTIFIER: gh inside Codex's read-only sandbox must not try to write its update-check file.
 const ENGINE_ENV = { ...planEnv(), PATH: `${TOOLS_BIN}:${process.env.PATH}`, GH_NO_UPDATE_NOTIFIER: "1", GH_PROMPT_DISABLED: "1" };
-const BINS = { claude: process.env.STUDIO_CLAUDE_BIN || "claude", codex: process.env.STUDIO_CODEX_BIN || "codex" };
+const BINS = { claude: process.env.STUDIO_CLAUDE_BIN || join(ROOT, "e2e/fake/claude"), codex: process.env.STUDIO_CODEX_BIN || join(ROOT, "e2e/fake/codex") };
 const CODEX_CONFIG = (process.env.STUDIO_CODEX_CONFIG || "").split("\n").filter(Boolean);   // tests point Codex at a stand-in model server
 // Every chat starts with: the Studio rules + the Garage rules + the shared memory pack (same for every AI and login).
 const memoryBlock = (p) => { if (!garage.ready()) return ""; garage.ensureProduct(p); const m = garage.memoryPack(p); return `${garage.rules(p)}\n\n## What happened before (shared by every AI and login — read it before you start)\n${m}`; };
@@ -357,9 +386,7 @@ const appsForEngines = () => { const servers = connectors.servers(); return { cl
 const garageDirs = (p) => (garage.ready() ? [garage.ensureProduct(p)] : []);
 // After every reply: one journal line (which AI, what was asked, what it did) and save the Garage to GitHub.
 function afterTurn(p, chat, info) {
-  if (!garage.ready()) return;
-  try { garage.journal(p, info); } catch (e) { log(`garage journal: ${e.message}`); }
-  garage.save(p, `${info.engine}: ${String(info.ask || "").replace(/\s+/g, " ").slice(0, 70)}`);
+  return persistGarageTurn(garage, p, info, log);
 }
 // The product folders are the user's own repositories, added by them in the Studio, so mark them trusted for the
 // official programs (the same choice the user would make on their "Do you trust this folder?" screen).
@@ -431,9 +458,28 @@ const server = http.createServer(async (req, res) => {
     }
     if (!cookieOk(req)) return send(res, 401, "This Studio is private. Open it with the link printed when it started (bash ~/ai-org-studio/bin/studio.sh).");
     if (req.method !== "GET" && !originOk(req)) return json(res, 403, { error: "Blocked: request did not come from the Studio page." });
+    if (!LEGACY_ENGINES_ENABLED && (
+      /^\/api\/engines\/(?:claude|codex)\//.test(path) ||
+      /^\/api\/products\/[a-z0-9-]+\/terminal\/(?:claude|codex)$/.test(path)
+    )) return json(res, 403, { error: LEGACY_ENGINE_DISABLED });
     if (STATIC[path]) { const f = join(ROOT, STATIC[path]); return send(res, 200, readFileSync(f), TYPES[extname(f)] || "application/octet-stream"); }
 
 
+
+    if (path === "/api/founder-quality") {
+      try {
+        if (req.method === "GET") return json(res, 200, await founderQuality.status());
+        if (req.method === "POST") {
+          const { status, ...body } = await founderQuality.start();
+          return json(res, status, body);
+        }
+        return json(res, 405, { error: "Method not allowed." });
+      } catch {
+        return json(res, 502, { error: req.method === "POST"
+          ? "GitHub did not confirm the request. Refresh the run status before trying again."
+          : "Could not read AI Org quality runs. Check Studio’s GitHub CLI connection." });
+      }
+    }
 
     if (path === "/api/founder-pilot") {
       const pilot = founderPilotInstance();
@@ -466,14 +512,86 @@ if (req.method === "GET") {
     }
 
     if (path === "/api/founder-inbox") {
-      return await handleFounderInbox(req, res, founderInbox);
+      const studioManifest = (() => {
+        try { return JSON.parse(readFileSync(join(ROOT, ".ai-org", "manifest.json"), "utf8")); }
+        catch { return null; }
+      })();
+      const allowedRepositories = studioManifest?.allowedProductRepositories || [];
+      const allowedRepositorySet = new Set(allowedRepositories.filter((value) => typeof value === "string").map((value) => value.toLowerCase()));
+      const allowedProducts = products().filter((p) => allowedRepositorySet.has(String(p.repo || "").toLowerCase()));
+      const github = createGithubTaskAdapter({
+        allowedRepositories,
+        claimDir: join(store.dir, "dispatch-claims"),
+        run: async (args) => JSON.parse(await gh(args))
+      });
+      const workerAvailability = async (product) => {
+        if (process.env.NODE_ENV !== "production" && process.env.STUDIO_TEST_MODE === "1" && process.env.STUDIO_TEST_FREE_WORKER_AVAILABLE === "1") {
+          return { eligible: true, status: "test-eligible", reason: "" };
+        }
+        const policy = await readWorkerPolicy({
+          ghJson,
+          readManifest: () => readFileSync(join(product.dir, ".ai-org", "manifest.json"), "utf8")
+        });
+        return { eligible: policy.dispatchEligible === true, status: policy.status, reason: workerPolicyNote(policy) };
+      };
+      const canDispatch = async () => {
+        const verified = [];
+        let reason = "No allowlisted product repository is registered.";
+        for (const product of allowedProducts) {
+          const worker = await workerAvailability(product);
+          if (!worker.eligible) {
+            reason = product.name + ": " + (worker.reason || "provider-enforced zero-charge eligibility is unverified; dispatch is paused.");
+            continue;
+          }
+          try {
+            const info = await github.getRepository({ repository: product.repo });
+            if (info.private === true) verified.push({ id: product.id, name: product.name, repo: product.repo });
+            else reason = product.name + " repository is public. Make it private before sending founder tasks";
+          } catch {
+            reason = "Could not verify privacy for " + product.repo + "; founder task dispatch is paused";
+          }
+        }
+        return { enabled: verified.length > 0, products: verified, reason: verified.length ? "" : reason };
+      };
+      return await handleFounderInbox(req, res, founderInbox, {
+        observeTasks: observeRuntime,
+        products: allowedProducts.map((p) => ({ id: p.id, name: p.name, repo: p.repo })),
+        canDispatch,
+        resolveProduct: (id) => {
+          if (id) { const selected = store.products.get(id); return selected && allowedRepositorySet.has(String(selected.repo || "").toLowerCase()) ? selected : null; }
+          const defaultId = process.env.STUDIO_DEFAULT_PRODUCT_ID || settings.defaultProductId;
+          if (defaultId) { const selected = store.products.get(defaultId); return selected && allowedRepositories.includes(selected.repo) ? selected : null; }
+          return allowedProducts.length === 1 ? allowedProducts[0] : null;
+        },
+        dispatch: async ({ task, product }) => {
+          const worker = await workerAvailability(product);
+          if (!worker.eligible) throw new Error(worker.reason || "Provider-enforced zero-charge eligibility is unverified; task dispatch is paused.");
+          const productManifestPath = join(product.dir, ".ai-org", "manifest.json");
+          let productManifest;
+          try { productManifest = JSON.parse(readFileSync(productManifestPath, "utf8")); }
+          catch { throw new Error(`Product manifest is missing or invalid: ${productManifestPath}`); }
+          return dispatchTask({
+            studioManifest,
+            productManifest,
+            allowedRepositories,
+            repository: product.repo,
+            productName: product.name,
+            title: task.title,
+            description: task.description,
+            requestId: task.requestId,
+            availableEngines: { free: worker.eligible },
+            providerEligibilityVerified: worker.eligible,
+            github
+          });
+        }
+      });
     }
 
     if (path === "/api/config") return json(res, 200, {
       platform: platform(), workspace: WORKSPACE,
       products: products().map((p) => ({ id: p.id, name: p.name, repo: p.repo, productionUrl: p.productionUrl, prototypes: (p.prototypes || []).map((f) => f.split("/").pop()), ready: existsSync(p.dir) })),
       terminals: Object.entries(TERMINAL).map(([id, e]) => ({ id, name: e.name })),
-      providers: publicProviders(store.keys.all()).filter((x) => providerAllowed(x.id)), boardRefreshMs: Number(process.env.STUDIO_POLL_MS || 30000),
+      providers: publicProviders(store.keys.all()).filter((x) => x.id === "custom" || providerAllowed(x.id, process.env, x.base)), boardRefreshMs: Number(process.env.STUDIO_POLL_MS || 30000),
     });
     if (path === "/api/products" && req.method === "POST") {
       const b = await readBody(req); try { const p = await addProduct(b); return json(res, 200, { ok: true, id: p.id }); } catch (e) { return json(res, 400, { error: e.message }); }
@@ -502,17 +620,33 @@ if (req.method === "GET") {
     // provider keys: write-only from the browser; the key itself never comes back
     if ((m = path.match(/^\/api\/providers\/([a-z]+)$/)) && PROVIDERS[m[1]]) {
       const id = m[1];
-      if (req.method !== "DELETE" && !providerAllowed(id)) return json(res, 403, { error: BLOCKED });
+      if (req.method === "DELETE") { store.keys.set(id, null); return json(res, 200, { ok: true }); }
       if (req.method === "PUT") {
         const b = await readBody(req, 8192);
+        const requestedBase = PROVIDERS[id].custom ? String(b.base || store.keys.get(id)?.base || "").trim() : PROVIDERS[id].base;
         if (PROVIDERS[id].custom && b.base && !/^https?:\/\/\S+$/.test(b.base)) return json(res, 400, { error: "Address must start with http:// or https://" });
-        store.keys.set(id, { key: String(b.key || "").trim() || store.keys.get(id)?.key || "", base: PROVIDERS[id].custom ? String(b.base || "").trim() : undefined });
-        try { const models = await listModels(id); return json(res, 200, { ok: true, models }); } catch (e) { return json(res, 200, { ok: true, models: PROVIDERS[id].models, warning: e.message }); }
+        if (!providerAllowed(id, process.env, requestedBase)) return json(res, 403, { error: BLOCKED + " Custom model servers must use a localhost or private-network endpoint." });
+        const previous = store.keys.get(id) || null;
+        const candidate = { key: String(b.key || "").trim() || previous?.key || "", base: PROVIDERS[id].custom ? requestedBase : undefined };
+        store.keys.set(id, candidate);
+        try {
+          const models = await listModels(id);
+          return json(res, 200, { ok: true, models });
+        } catch (e) {
+          // Do not persist a rejected key or replace a previously working credential.
+          store.keys.set(id, previous);
+          const status = /key was rejected/i.test(String(e.message)) ? 401 : 502;
+          return json(res, status, { error: e.message });
+        }
       }
-      if (req.method === "DELETE") { store.keys.set(id, null); return json(res, 200, { ok: true }); }
-      if (path.endsWith(id) && req.method === "GET") { try { return json(res, 200, { models: await listModels(id) }); } catch (e) { return json(res, 200, { models: PROVIDERS[id].models, warning: e.message }); } }
+      if (path.endsWith(id) && req.method === "GET") {
+        const savedBase = PROVIDERS[id].custom ? store.keys.get(id)?.base : PROVIDERS[id].base;
+        if (!providerAllowed(id, process.env, savedBase)) return json(res, 403, { error: BLOCKED });
+        try { return json(res, 200, { models: await listModels(id) }); } catch (e) { return json(res, 200, { models: PROVIDERS[id].models, warning: e.message }); }
+      }
     }
     if ((m = path.match(/^\/api\/products\/([a-z0-9-]+)\/terminal\/(claude|codex)$/))) {
+      if (!LEGACY_ENGINES_ENABLED) return json(res, 403, { error: LEGACY_ENGINE_DISABLED });
       const p = store.products.get(m[1]); if (!p) return json(res, 404, { error: "No such product" });
       const all = termPrefs(), k = `${p.id}:${m[2]}`;
       if (req.method === "GET") return json(res, 200, { ...TERMINAL_CHOICES[m[2]], current: all[k] || {} });
@@ -537,6 +671,7 @@ if (req.method === "GET") {
       const engine = url.searchParams.get("engine") || "free";
       return json(res, 200, workerPolicyFor(p, engine));
     }
+    if (path === "/api/role-qualification" && req.method === "GET") return json(res, 200, await qualificationReader());
     if ((m = path.match(/^\/api\/products\/([a-z0-9-]+)\/team$/))) {
       const p = store.products.get(m[1]); if (!p) return json(res, 404, { error: "No such product" });
       if (req.method === "GET") return json(res, 200, await teamPlan(p));
@@ -570,8 +705,7 @@ if (req.method === "GET") {
     }
     if ((m = path.match(/^\/api\/products\/([a-z0-9-]+)\/feedback\/submit$/)) && req.method === "POST") {
       const p = store.products.get(m[1]); if (!p) return json(res, 404, { error: "No such product" });
-      if (process.env.STUDIO_LEGACY_FEEDBACK_WRITES !== "true") return json(res, 403, { error: "GitHub feedback writes disabled; use Founder Inbox for local corrections." });
-    return json(res, 200, await feedbackSubmit(p, await readBody(req)));
+      return json(res, 403, { error: "Feedback submission is paused until Studio can create and observe a canonical AI Org correction task. No worker dispatch is verified." });
     }
     if ((m = path.match(/^\/api\/products\/([a-z0-9-]+)\/feedback\/fixes$/)) && req.method === "GET") {
       const p = store.products.get(m[1]); if (!p) return json(res, 404, { error: "No such product" });
@@ -670,24 +804,31 @@ if (req.method === "GET") {
     if (path === "/api/engines/claude/login" && req.method === "GET") return json(res, 200, claudeLogin ? { done: claudeLogin.st.done, ok: claudeLogin.st.ok } : { done: false });
     if ((m = path.match(/^\/api\/products\/([a-z0-9-]+)\/chats$/))) {
       const p = store.products.get(m[1]); if (!p) return json(res, 404, { error: "No such product" });
-      if (req.method === "GET") return json(res, 200, { chats: store.chats.list(p.id) });
+      if (req.method === "GET") return json(res, 200, { chats: store.chats.list(p.id).filter(c => LEGACY_ENGINES_ENABLED || !["claude", "codex"].includes(c.engine)) });
       if (req.method === "POST") {
         const b = await readBody(req);
-        if (b.engine === "claude" || b.engine === "codex") return json(res, 200, store.chats.create(p.id, { engine: b.engine, model: /^[A-Za-z0-9._:\/-]{0,80}$/.test(b.model || "") ? b.model || "" : "", effort: EFFORTS.includes(b.effort) ? b.effort : "", mode: MODES.includes(b.mode) ? b.mode : "ask" }));
+        if (b.engine === "claude" || b.engine === "codex") {
+          if (!LEGACY_ENGINES_ENABLED) return json(res, 403, { error: LEGACY_ENGINE_DISABLED });
+          return json(res, 200, store.chats.create(p.id, { engine: b.engine, model: /^[A-Za-z0-9._:\/-]{0,80}$/.test(b.model || "") ? b.model || "" : "", effort: EFFORTS.includes(b.effort) ? b.effort : "", mode: MODES.includes(b.mode) ? b.mode : "ask" }));
+        }
         if (!validProvider(b.provider) || !validModel(b.model)) return json(res, 400, { error: "Pick a provider and model." });
-        if (!modelAllowed(b.provider, b.model)) return json(res, 403, { error: BLOCKED });
+        if (!modelAllowed(b.provider, b.model, process.env, store.keys.get(b.provider)?.base)) return json(res, 403, { error: BLOCKED });
         return json(res, 200, store.chats.create(p.id, { provider: b.provider, model: b.model }));
       }
     }
     if ((m = path.match(/^\/api\/products\/([a-z0-9-]+)\/chats\/([a-z0-9-]+)$/))) {
       const p = store.products.get(m[1]); if (!p) return json(res, 404, { error: "No such product" });
-      if (req.method === "GET") { const c = store.chats.get(p.id, m[2]); return c ? json(res, 200, c) : json(res, 404, { error: "Chat not found" }); }
+      if (req.method === "GET") {
+        const c = store.chats.get(p.id, m[2]);
+        if (!c || (!LEGACY_ENGINES_ENABLED && ["claude", "codex"].includes(c.engine))) return json(res, 404, { error: "Chat not found" });
+        return json(res, 200, c);
+      }
       if (req.method === "DELETE") { store.chats.remove(p.id, m[2]); return json(res, 200, { ok: true }); }
       if (req.method === "PATCH") {
         const b = await readBody(req, 4096), c = store.chats.get(p.id, m[2]); if (!c) return json(res, 404, { error: "Chat not found" });
         if (live.get(`${p.id}:${c.id}`)?.abort) return json(res, 409, { error: "Wait until the current answer finishes." });
         if (!validProvider(b.provider) || !validModel(b.model)) return json(res, 400, { error: "Pick a provider and model." });
-        if (!modelAllowed(b.provider, b.model)) return json(res, 403, { error: BLOCKED });
+        if (!modelAllowed(b.provider, b.model, process.env, store.keys.get(b.provider)?.base)) return json(res, 403, { error: BLOCKED });
         c.provider = b.provider; c.model = b.model; store.chats.save(p.id, c); return json(res, 200, { ok: true });
       }
     }
@@ -718,6 +859,7 @@ server.on("upgrade", (req, socket, head) => {
     });
   }
   if (url.pathname === "/echat") {
+    if (!LEGACY_ENGINES_ENABLED) return deny();
     const chatId = url.searchParams.get("chat") || ""; const c = store.chats.get(p.id, chatId); if (!c || !["claude", "codex"].includes(c.engine)) return deny();
     return wss.handleUpgrade(req, socket, head, (ws) => {
       engineChats.attach(p, chatId, ws);

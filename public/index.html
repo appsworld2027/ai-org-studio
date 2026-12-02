@@ -189,7 +189,7 @@
 
       <!-- Conflicts: contradictory feedback detection -->
       <section id="feedbackConflicts" hidden>
-        <h3>Conflicting feedback detected</h3>
+        <h3>Potential feedback conflicts (heuristic)</h3>
         <div class="feedback-list" id="feedbackConflictsList"></div>
       </section>
 
@@ -238,7 +238,17 @@
           <span>Founder attention required</span>
           <strong id="founderDecisions">Unavailable</strong>
         </div>
+        <section aria-labelledby="founderTestHeading">
+          <h4 id="founderTestHeading">Test AI Org</h4>
+          <p>Run the offline quality and isolation checks using synthetic data. This test makes no live model calls.</p>
+          <button type="button" id="founderQualityStart">Run offline quality test</button>
+          <button type="button" id="founderQualityRefresh">Refresh test status</button>
+          <p id="founderQualityStatus" role="status"></p>
+          <ul id="founderQualityChecks"></ul>
+          <a id="founderQualityRun" hidden target="_blank" rel="noopener">Open run evidence</a>
+        </section>
         <dl id="founderOverview" class="founder-overview"></dl>
+         <p id="founderReportedDone" class="muted small" hidden></p>
         <p id="founderPreview"></p>
         <details>
           <summary>Quality and release evidence</summary>
@@ -275,11 +285,14 @@
         <p class="small err" id="usageErr"></p>
       </section>
       <section aria-labelledby="hTeam">
-        <h3 id="hTeam">Team model recommendations</h3>
-        <p class="small muted" id="teamNote"></p>
+        <h3 id="hTeam">Local team model recommendations</h3>
+        <p class="small muted" id="teamNote">Advisory local settings only. Background GitHub workers follow the AI Org autonomy policy.</p>
         <div class="avail" id="teamAvail" role="group" aria-label="AI you have"></div>
         <div class="tracks team" id="team" role="table" aria-label="Agent to model"></div>
         <p class="small err" id="teamErr"></p>
+        <h4>Agent qualification evidence</h4>
+        <p class="small muted" id="qualificationNote">Loading canonical objective screen evidence…</p>
+        <div class="tracks team" id="qualificationEvidence" role="table" aria-label="Agent qualification evidence"></div>
       </section>
       <section aria-labelledby="hFeed">
         <h3 id="hFeed">What just happened</h3>
@@ -317,8 +330,8 @@
 
 <dialog id="dlgApps" class="wide" aria-labelledby="dlgAppsTitle">
   <form method="dialog" id="formApps">
-    <div class="row"><h3 id="dlgAppsTitle">Apps every AI can use</h3><span class="spacer"></span><button value="cancel" class="ghost" formnovalidate>Close</button></div>
-    <p class="muted">Connect an app once. Claude Code, Codex and the other models then use it directly, without asking you for access again. Keys stay on this machine (readable by you only), are never shown again, never sent to the AI, and never saved to GitHub.</p>
+    <div class="row"><h3 id="dlgAppsTitle">Connected apps for the local helper</h3><span class="spacer"></span><button value="cancel" class="ghost" formnovalidate>Close</button></div>
+    <p class="muted">Connect an app for the Studio's local helper. These connections do not grant authority to the canonical AI Org worker. Keys stay on this machine (readable by you only), are never shown again, never sent to the browser, and never saved to GitHub.</p>
     <div class="applist" id="appList"></div>
     <details class="custom"><summary>Add any other MCP server</summary>
       <label>Name<input id="cId" placeholder="e.g. linear" autocomplete="off"></label>
@@ -358,5 +371,6 @@
 <script src="/echat.js"></script>
 <script src="/app.js"></script>
 <script src="/founder-inbox.js" defer></script>
+<script src="/founder-quality.js" defer></script>
 </body>
 </html>
