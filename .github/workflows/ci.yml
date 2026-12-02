@@ -4,7 +4,7 @@ name: Studio checks
 on:
   pull_request:
   push:
-    branches: [main]
+    branches: [main, chatgpt-full-studio-render]
   workflow_dispatch:
 permissions:
   contents: read
