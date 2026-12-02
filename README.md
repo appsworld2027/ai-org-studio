@@ -47,6 +47,10 @@ Limits on Cloud Shell: the machine sleeps after ~40 minutes without you in the C
 
 **Always-on (recommended for daily use):** run the Studio on a small always-on Linux machine (e.g. a Google Compute Engine e2-small, about US$13–15 a month; or any VPS). Same two commands. For a fixed address, use a named Cloudflare tunnel with your own domain instead of the quick tunnel.
 
+### Test AI Org from Studio
+
+Open **Agents → Founder dashboard → Test AI Org** and choose **Run offline quality test**. Studio uses the host’s GitHub CLI signed in as `appsworld2027` to dispatch **Organization quality** on the canonical AI Org `main` branch. The panel shows the latest manual run, commit, individual checks, and a link to GitHub evidence. For this test, look for success on **quality**, **plan-producer-regression**, and **offline-adapter-probe**. This tests isolated synthetic execution without calling live models or changing a product.
+
 **Why not Vercel:** Vercel runs short-lived functions (connections end after 5–30 minutes, no lasting disk), which cannot keep long-lived local terminal sessions, logins and product folders alive. Vercel stays the place where the *products* are deployed and tested.
 
 ## How it works
