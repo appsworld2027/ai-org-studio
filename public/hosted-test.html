@@ -10,18 +10,16 @@
 <body>
 <main>
   <header><p>AI Org Studio</p><h1>Web test</h1></header>
-  <p id="status" role="status">Checking test access…</p>
-  <form id="access" hidden>
-    <label for="key">Founder or tester access key</label>
-    <input id="key" type="password" required autocomplete="off">
-    <button>Open Studio test</button>
-  </form>
+  <p id="status" role="status">Checking GitHub sign-in…</p>
+  <p id="access" hidden><a href="/auth/github">Sign in with GitHub</a></p>
   <section id="quality" hidden aria-labelledby="quality-title">
     <h2>Offline AI Org checks</h2>
+    <p id="account"></p>
     <p id="run"></p>
     <ul id="checks"></ul>
     <a id="evidence" hidden>Open GitHub run evidence</a>
     <div class="actions">
+      <button id="logout" type="button">Sign out</button>
       <button id="refresh" type="button">Refresh results</button>
       <button id="start" type="button" hidden>Run offline quality test</button>
     </div>

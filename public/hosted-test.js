@@ -16,8 +16,9 @@ async function api(path, options) {
 async function refresh() {
   clearTimeout(checksTimer);
   try {
-    const { run, canRun } = await api("/api/quality");
+    const { run, canRun, login } = await api("/api/quality");
     access.hidden = true;
+    find("account").textContent = `Signed in as ${login}`;
     quality.hidden = false;
     start.hidden = !canRun;
     const waitExpired = waitingFor !== undefined && Date.now() >= waitDeadline &&
@@ -41,26 +42,17 @@ async function refresh() {
       access.hidden = false;
       quality.hidden = true;
     }
-    status.textContent = error.message;
+    const signinError = new URLSearchParams(location.search).get("signin");
+    status.textContent = signinError === "denied" ? "This GitHub account has not been approved." : error.message;
   }
 }
-async function enter(key) {
+find("logout").addEventListener("click", async () => {
   try {
-    await api("/api/session", {
-      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ key }),
-    });
-    await refresh();
+    await api("/api/logout", { method: "POST" });
+    location.replace("/");
   } catch (error) {
-    access.hidden = false;
     status.textContent = error.message;
   }
-}
-access.addEventListener("submit", event => {
-  event.preventDefault();
-  const input = find("key");
-  const key = input.value;
-  input.value = "";
-  void enter(key);
 });
 find("refresh").addEventListener("click", refresh);
 start.addEventListener("click", async () => {
@@ -75,8 +67,5 @@ start.addEventListener("click", async () => {
     start.disabled = false;
   }
 });
-const key = new URLSearchParams(location.hash.slice(1)).get("invite");
-if (key) {
-  history.replaceState(null, "", location.pathname);
-  void enter(key);
-} else void refresh();
+if (location.hash) history.replaceState(null, "", location.pathname + location.search);
+void refresh();

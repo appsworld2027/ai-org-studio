@@ -10,7 +10,3 @@ services:
     envVars:
       - key: NODE_VERSION
         value: 22.22.0
-      - key: STUDIO_TESTER_KEYS
-        sync: false
-      - key: STUDIO_FOUNDER_KEYS
-        sync: false
