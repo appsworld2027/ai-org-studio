@@ -39,3 +39,25 @@ test("a previous intake poll cannot overwrite the newest request's evidence", as
   assert.equal(element("feature-evidence").href, "https://github.com/example/actions/runs/124");
   assert.match(element("feature-status").textContent, /recorded the request/);
 });
+
+test("reload resumes bounded polling for a recorded intake whose pilot has not appeared", async () => {
+  const elements = new Map();
+  const timers = [];
+  const element = id => {
+    if (!elements.has(id)) elements.set(id, { addEventListener() {}, replaceChildren() {} });
+    return elements.get(id);
+  };
+  runInNewContext(readFileSync(new URL("../public/hosted-test.js", import.meta.url), "utf8"), {
+    document: { getElementById: element }, location: { hash: "" },
+    sessionStorage: { getItem: () => "123" },
+    fetch: async path => path === "/api/quality"
+      ? Response.json({ run: null, canRun: true, canSubmitFeature: true, login: "founder" })
+      : Response.json({ id: 123, url: "https://github.com/example/actions/runs/123", status: "completed", conclusion: "success", pilot: null }),
+    clearTimeout() {},
+    setTimeout(callback, delay) { timers.push({ callback, delay }); },
+  });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(timers.length, 1);
+  assert.equal(timers[0].delay, 8000);
+  assert.match(element("feature-status").textContent, /recorded the request/);
+});

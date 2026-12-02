@@ -95,6 +95,7 @@ async function refresh() {
       const saved = sessionStorage.getItem("studio.featureRun");
       if (/^[1-9]\d{0,15}$/.test(saved || "")) {
         featureRun = Number(saved);
+        featureLookupUntil = Date.now() + 90000;
         find("feature-refresh").hidden = false;
         void refreshFeature();
       }
