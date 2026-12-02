@@ -8,11 +8,16 @@ let checksTimer;
 let waitDeadline;
 let featureRun;
 let featureTimer;
+let featureGeneration = 0;
 
 async function refreshFeature() {
+  const generation = featureGeneration;
+  const id = featureRun;
+  if (!id) return;
   clearTimeout(featureTimer);
   try {
-    const run = await api(`/api/features/${featureRun}`);
+    const run = await api(`/api/features/${id}`);
+    if (generation !== featureGeneration || id !== featureRun) return;
     const evidence = find("feature-evidence");
     evidence.href = run.url;
     evidence.hidden = false;
@@ -21,7 +26,9 @@ async function refreshFeature() {
         `AI Org intake ended with status ${run.conclusion || "unknown"}.`;
     if (run.status !== "completed") featureTimer = setTimeout(refreshFeature, 8000);
   } catch (error) {
-    find("feature-status").textContent = error.message;
+    if (generation === featureGeneration && id === featureRun) {
+      find("feature-status").textContent = error.message;
+    }
   }
 }
 
@@ -31,7 +38,11 @@ find("feature-form").addEventListener("submit", async event => {
   const input = find("feature-idea");
   if (button.disabled) return;
   button.disabled = true;
+  featureGeneration++;
+  featureRun = undefined;
+  sessionStorage.removeItem("studio.featureRun");
   clearTimeout(featureTimer);
+  find("feature-refresh").hidden = true;
   find("feature-evidence").hidden = true;
   find("feature-status").textContent = "Sending the request to AI Org…";
   try {
@@ -45,6 +56,7 @@ find("feature-form").addEventListener("submit", async event => {
     input.value = "";
     find("feature-evidence").href = result.url;
     find("feature-evidence").hidden = false;
+    find("feature-refresh").hidden = false;
     await refreshFeature();
   } catch (error) {
     find("feature-status").textContent = error.status >= 500 || !error.status ?
@@ -69,6 +81,7 @@ async function refresh() {
       const saved = sessionStorage.getItem("studio.featureRun");
       if (/^[1-9]\d{0,15}$/.test(saved || "")) {
         featureRun = Number(saved);
+        find("feature-refresh").hidden = false;
         void refreshFeature();
       }
     }
@@ -97,12 +110,14 @@ async function refresh() {
       access.hidden = false;
       quality.hidden = true;
       find("feature").hidden = true;
+      featureGeneration++;
       clearTimeout(featureTimer);
     }
     const signinError = new URLSearchParams(location.search).get("signin");
     status.textContent = signinError === "denied" ? "This GitHub account has not been approved." : error.message;
   }
 }
+find("feature-refresh").addEventListener("click", refreshFeature);
 find("logout").addEventListener("click", async () => {
   try {
     await api("/api/logout", { method: "POST" });
