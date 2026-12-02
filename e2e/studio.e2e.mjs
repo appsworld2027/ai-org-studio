@@ -13,7 +13,7 @@ import { startFakeModels } from "./fake/models.mjs";
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || "playwright");
 const results = []; let failed = 0;
-const check = async (id, name, fn) => { try { await fn(); results.push(`PASS ${id} ${name}`); } catch (e) { failed++; results.push(`FAIL ${id} ${name}: ${e.message.split("\n")[0]}`); } };
+const check = async (id, name, fn) => { try { await fn(); results.push(`PASS ${id} ${name}`); } catch (e) { failed++; results.push(`FAIL ${id} ${name}: ${e.message}`); } };
 const assert = (c, m) => { if (!c) throw new Error(m); };
 const freePort = () => new Promise((ok) => { const s = net.createServer(); s.listen(0, "127.0.0.1", () => { const p = s.address().port; s.close(() => ok(p)); }); });
 const rawGet = (port, path, cookie) => new Promise((ok) => { const s = net.connect(port, "127.0.0.1", () => s.write(`GET ${path} HTTP/1.1\r\nHost: 127.0.0.1\r\n${cookie ? `Cookie: studio_key=${cookie}\r\n` : ""}Connection: close\r\n\r\n`)); let d = ""; s.on("data", (x) => (d += x)); s.on("end", () => ok(d.split(" ")[1])); });
