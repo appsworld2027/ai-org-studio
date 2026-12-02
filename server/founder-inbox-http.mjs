@@ -46,6 +46,18 @@ export async function handleFounderInbox(req, res, inbox, options = {}) {
 
     const input = JSON.parse(Buffer.concat(chunks).toString("utf8"));
 
+    if (input?.draftOnly === true) {
+      const product = await options.resolveProduct?.(input.productId) ??
+        (options.products || []).find(candidate => candidate.id === input.productId);
+      if (!product?.id || !product.repo || !product.name) {
+        return respond(400, { error: "Select a registered product before saving the idea." });
+      }
+      task = inbox.submit({
+        requestId: input.requestId, title: input.title, description: input.description,
+        productId: product.id, product: product.name, repository: product.repo, draftOnly: true,
+      });
+      return respond(201, { task, message: "Idea draft saved. Maya has not received it." });
+    }
     if (!dispatchEnabled) {
       task = inbox.submit(input);
       return respond(201, {

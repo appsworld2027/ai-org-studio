@@ -1,7 +1,8 @@
 (() => {
+  const ideaButton = document.getElementById("startFounderIdea");
   const button = document.createElement("button");
   button.textContent = "Founder Inbox";
-  button.style.cssText = "position:fixed;bottom:18px;right:18px;z-index:9998;padding:12px 18px;border-radius:8px;cursor:pointer";
+  button.className = "ghost";
 
   const dialog = document.createElement("dialog");
   dialog.id = "founder-inbox-dialog";
@@ -48,6 +49,9 @@
   submit.textContent = "Send to AI Org";
   submit.type = "submit";
   submit.disabled = true;
+  const save = document.createElement("button");
+  save.textContent = "Save idea draft";
+  save.type = "submit";
   const close = document.createElement("button");
   close.textContent = "Close";
   close.type = "button";
@@ -56,9 +60,12 @@
   const status = document.createElement("p");
   status.setAttribute("role", "status");
   const tasks = document.createElement("section");
-  form.append(productLabel, product, titleLabel, title, descriptionLabel, description, submit);
-  dialog.append(heading, notice, form, status, tasks, close);
-  document.body.append(button, dialog);
+  form.append(productLabel, product, titleLabel, title, descriptionLabel, description, save, submit);
+  const journey = document.createElement("p");
+  journey.textContent = "Describe the idea here. Maya leads discovery after AI Org accepts the request. Agree on the scope before implementation starts.";
+  dialog.append(heading, journey, notice, form, status, tasks, close);
+  ideaButton.after(button);
+  document.body.append(dialog);
 
   let pendingId = null;
   let products = [];
@@ -92,7 +99,8 @@
       option.textContent = "No registered product repositories";
       product.append(option);
     }
-    product.disabled = !products.length || !executionEnabled;
+    product.disabled = !products.length;
+    save.disabled = !products.length;
     submit.disabled = !products.length || !executionEnabled;
   }
 
@@ -102,7 +110,7 @@
     const data = await response.json();
     renderProducts(data.products, data.executionEnabled);
     notice.textContent = data.executionEnabled
-      ? "Studio is connected to the canonical AI Org dispatcher. Requests go to the selected product repository; Groq free-tier execution only, with no paid fallback."
+      ? "Studio is connected to the canonical AI Org dispatcher. Requests go to Maya for discovery in the selected product repository using qualified free routes."
       : (data.executionReason || "Founder Inbox is currently local-only. AI Org dispatch is not connected; no agent will run.");
     tasks.replaceChildren();
 
@@ -116,11 +124,24 @@
         task.status || "queued",
         task.product || "Unassigned product",
         task.repository || "No repository",
-        "Owner: " + (task.assignedRole || "Maya"),
+        task.status === "draft" ? "Maya has not received this idea" : "Owner: " + (task.assignedRole || "Maya"),
         "Engine: " + (task.engine || task.enginePolicy || "free-only"),
         task.executionVerified ? "Execution verified" : "Delivery not yet verified"
       ].join(" · ");
       item.append(name, details);
+      if (task.status === "draft") {
+        const reuse = document.createElement("button");
+        reuse.type = "button";
+        reuse.textContent = "Use draft";
+        reuse.onclick = () => {
+          if (products.some(entry => entry.id === task.productId)) product.value = task.productId;
+          title.value = task.title;
+          description.value = task.description;
+          pendingId = null;
+          description.focus();
+        };
+        item.append(reuse);
+      }
       if (task.githubIssueUrl && task.githubIssueNumber) {
         item.append(link(task.githubIssueUrl, "Open AI Org issue #" + task.githubIssueNumber));
       }
@@ -146,7 +167,8 @@
     }
   }
 
-  button.onclick = async () => {
+  button.onclick = ideaButton.onclick = async () => {
+    status.textContent = "";
     dialog.showModal();
     try { await refresh(); }
     catch (error) { status.textContent = error.message; }
@@ -158,7 +180,10 @@
       status.textContent = "Register a product repository before dispatching a task.";
       return;
     }
+    const draftOnly = event.submitter !== submit;
+    if (!draftOnly && !executionEnabled) return;
     submit.disabled = true;
+    save.disabled = true;
     pendingId ||= crypto.randomUUID();
     try {
       const response = await fetch("/api/founder-inbox", {
@@ -168,7 +193,8 @@
           requestId: pendingId,
           productId: product.value,
           title: title.value,
-          description: description.value
+          description: description.value,
+          ...(draftOnly ? { draftOnly: true } : {})
         })
       });
       const result = await response.json();
@@ -191,6 +217,7 @@
     } catch (error) {
       status.textContent = error.message + " — retrying will reuse the same request ID.";
     } finally {
+      save.disabled = !products.length;
       submit.disabled = !products.length || !executionEnabled;
     }
   };
