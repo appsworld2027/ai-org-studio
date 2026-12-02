@@ -4,7 +4,7 @@ name: Studio checks
 on:
   pull_request:
   push:
-    branches: [main, chatgpt-full-studio-render]
+    branches: [main, chatgpt-full-studio-render, Gemini-studio-p0-execution]
   workflow_dispatch:
 permissions:
   contents: read
