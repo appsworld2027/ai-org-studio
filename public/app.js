@@ -275,18 +275,34 @@
     if (p.needsKey && !p.hasKey) { openKeys(pid); return; }
     await loadModels(pid); $("#modelPick").onchange();
   };
-  $("#modelPick").onchange = async () => {
+  $("#modelPick").onchange = () => {
     store.set(`studio.model.${$("#providerPick").value}`, $("#modelPick").value);
-    // Like Cursor: switching model applies to the open conversation from the next message.
-    if (chatId && $("#modelPick").value) await api(`/api/products/${product.id}/chats/${chatId}`, { method: "PATCH", body: JSON.stringify({ provider: $("#providerPick").value, model: $("#modelPick").value }) }).catch(() => {});
+    // Persist the selected model before the next message, not in a background request
+    // that can race the send or silently fail while the previous turn is active.
   };
   $("#effortPick").value = store.get("studio.effort", "default");
   $("#effortPick").onchange = () => store.set("studio.effort", $("#effortPick").value);
+  let submittingChat = false;
   $("#composer").onsubmit = async (e) => {
-    e.preventDefault(); const text = $("#ask").value.trim(); if (!text) return;
-    if (!chatId) { await newChat(); if (!chatId) return; }
-    $("#ask").value = "";
-    if (!(await chat.send(text, $("#autoApprove").checked, $("#effortPick").value))) $("#ask").value = text;
+    e.preventDefault(); const text = $("#ask").value.trim();
+    if (!text || submittingChat || $("#btnSend").disabled) return;
+    submittingChat = true;
+    try {
+      if (!chatId) { await newChat(); if (!chatId) return; }
+      else {
+        const id = chatId, productId = product.id;
+        await api(`/api/products/${productId}/chats/${id}`, {
+          method: "PATCH", body: JSON.stringify({ provider: $("#providerPick").value, model: $("#modelPick").value })
+        });
+        if (id !== chatId || productId !== product.id) return;
+      }
+      $("#ask").value = "";
+      if (!(await chat.send(text, $("#autoApprove").checked, $("#effortPick").value))) $("#ask").value = text;
+    } catch (error) {
+      alert(error.message);
+    } finally {
+      submittingChat = false;
+    }
   };
   $("#ask").addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); $("#composer").requestSubmit(); } });
   $("#btnStop").onclick = () => chat.stop();
