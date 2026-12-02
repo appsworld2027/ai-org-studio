@@ -88,12 +88,21 @@ export function createGithubTaskAdapter({ run = runGh, allowedRepositories = [],
     const approvalReady = issue.state === "open" && stage === "ai:founder-decision" && contractReady;
     let actor = null;
     try { actor = await currentActor(); } catch { /* read-only conversation remains available */ }
-    const canReply = approvalReady && Boolean(actor && allowedLogins.has(actor.login.toLowerCase()));
+    const actorAllowed = Boolean(actor && allowedLogins.has(actor.login.toLowerCase()));
+    let permission = null;
+    if (approvalReady && actorAllowed) {
+      try { permission = await run(["api", `repos/${repository}/collaborators/${actor.login}/permission`]); }
+      catch { /* do not enable a write action without permission evidence */ }
+    }
+    const founderPermission = ["admin", "write", "maintain"].includes(String(permission?.permission || "").toLowerCase());
+    const canReply = approvalReady && actorAllowed && founderPermission;
     const replyDisabledReason = !approvalReady
       ? "Maya has not prepared a founder decision yet."
-      : !actor || !allowedLogins.has(actor.login.toLowerCase())
+      : !actorAllowed
         ? "The Studio GitHub write identity is not an approved founder."
-        : "";
+        : !founderPermission
+          ? "The Studio GitHub identity lacks founder-capable repository permission; AI Org would not accept its command."
+          : "";
 
     return {
       issue: {
