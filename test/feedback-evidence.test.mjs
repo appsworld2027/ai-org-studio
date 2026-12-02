@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { findPreviewUrl, getQASummary, getReviewVerdict, feedbackUsage } from "../server/feedback.mjs";
+import { findPreviewUrl, verifiedFounderPreviewUrl, getQASummary, getReviewVerdict, feedbackUsage } from "../server/feedback.mjs";
 
 test("QA comments are reported, never promoted to verified PASS", () => {
   const comments = [{ issue_url: "https://api.github.com/repos/org/repo/issues/42", body: "Quinn: 12 passed, 0 failed", created_at: "2026-12-01T00:00:00Z", user: { login: "someone" } }];
@@ -91,3 +91,24 @@ test("feedback usage does not fabricate zero tokens or zero cost", async () => {
   assert.match(usage.note, /not separately verified/);
   assert.doesNotMatch(JSON.stringify(usage), /tokensIn.*0|tokensOut.*0|cost.*0/);
 });
+test("founder-test preview requires a matching verified access-control receipt", () => {
+  const sha = "abc123";
+  const deploymentUrl = "https://preview.example";
+  assert.equal(verifiedFounderPreviewUrl(sha, deploymentUrl, null), null, "no receipt means no founder preview");
+  assert.equal(verifiedFounderPreviewUrl(sha, deploymentUrl, {
+    verified: true, accessProtected: true, commitSha: sha, deploymentUrl
+  }), deploymentUrl, "matching exact-SHA protected receipt permits the HTTPS preview");
+  assert.equal(verifiedFounderPreviewUrl(sha, deploymentUrl, {
+    verified: true, accessProtected: true, commitSha: "different", deploymentUrl
+  }), null, "receipt for another candidate must not authorize this preview");
+  assert.equal(verifiedFounderPreviewUrl(sha, deploymentUrl, {
+    verified: true, accessProtected: true, commitSha: sha, deploymentUrl: "https://other.example"
+  }), null, "receipt for another deployment URL must not authorize this preview");
+  assert.equal(verifiedFounderPreviewUrl(sha, deploymentUrl, {
+    verified: true, accessProtected: false, commitSha: sha, deploymentUrl
+  }), null, "unprotected deployment must remain blocked");
+  assert.equal(verifiedFounderPreviewUrl(sha, "http://preview.example", {
+    verified: true, accessProtected: true, commitSha: sha, deploymentUrl: "http://preview.example"
+  }), null, "only HTTPS deployments may be shown");
+});
+
