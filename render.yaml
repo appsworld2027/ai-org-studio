@@ -1,0 +1,16 @@
+services:
+  - type: web
+    name: ai-org-studio-test
+    runtime: node
+    plan: free
+    buildCommand: node --check server/hosted-test.mjs
+    startCommand: node server/hosted-test.mjs
+    healthCheckPath: /healthz
+    autoDeployTrigger: commit
+    envVars:
+      - key: NODE_VERSION
+        value: 22.22.0
+      - key: STUDIO_TESTER_KEYS
+        sync: false
+      - key: STUDIO_FOUNDER_KEYS
+        sync: false
