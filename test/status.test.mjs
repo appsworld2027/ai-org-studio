@@ -63,6 +63,100 @@ test("buildBoard: non-backlog loop items get their own row (e.g. a QA-lab fix)",
   const b = buildBoard({ backlog: [], issues: [issue(43, "QA lab nightly: failing checks", ["ai:fix"])], runs: [] });
   assert.equal(b.rows.length, 1); assert.equal(b.rows[0].kind, "agent"); assert.equal(b.rows[0].who, "Dev, builder (fixing)");
 });
+test("merged PR is reported but not completed when its intended parent is not configured", () => {
+  const merged = {
+    number: 80, title: "Contract: Overdue fees",
+    labels: [{ name: "ai:release" }],
+    html_url: "https://g/80",
+    head: { ref: "ai/contract-needs-you-fees-overdue", sha: "candidate" },
+    base: { ref: "main" },
+    merged_at: "2026-12-02T08:00:00Z",
+    merge_commit_sha: "merge-80"
+  };
+  const b = buildBoard({
+    backlog: parseBacklog(BACKLOG),
+    mergedPulls: [merged],
+    mergedChecks: { "merge-80": [{ name: "quality", status: "completed", conclusion: "success" }] }
+  });
+  const row = b.rows.find((item) => item.slug === "needs-you-fees-overdue");
+  assert.equal(row.kind, "merged_unverified");
+  assert.equal(row.integration.base, "main");
+  assert.equal(row.integration.checks, "verified");
+  assert.equal(row.integration.expectedBase, null);
+  assert.equal(b.overview.completed, 0);
+  assert.equal(b.overview.mergedUnverified, 1);
+  assert.equal(b.next.slug, "needs-you-fees-overdue");
+});
+
+test("merged PR is completed only when exact merge checks pass and target matches configured parent", () => {
+  const merged = {
+    number: 81, title: "Contract: Overdue fees",
+    labels: [{ name: "ai:release" }],
+    html_url: "https://g/81",
+    head: { ref: "ai/contract-needs-you-fees-overdue", sha: "candidate" },
+    base: { ref: "MM/development" },
+    merged_at: "2026-12-02T08:00:00Z",
+    merge_commit_sha: "merge-81"
+  };
+  const b = buildBoard({
+    backlog: parseBacklog(BACKLOG),
+    mergedPulls: [merged],
+    mergedChecks: { "merge-81": [
+      { name: "quality", status: "completed", conclusion: "success" },
+      { name: "optional", status: "completed", conclusion: "skipped" }
+    ] },
+    expectedBase: "MM/development"
+  });
+  const row = b.rows.find((item) => item.slug === "needs-you-fees-overdue");
+  assert.equal(row.kind, "done");
+  assert.equal(row.integration.state, "verified");
+  assert.equal(b.overview.completed, 1);
+  assert.equal(b.overview.mergedUnverified, 0);
+});
+
+test("merged PR with failed or pending post-merge checks stays unverified", () => {
+  const merged = {
+    number: 82, title: "Contract: Overdue fees",
+    labels: [{ name: "ai:release" }],
+    html_url: "https://g/82",
+    head: { ref: "ai/contract-needs-you-fees-overdue", sha: "candidate" },
+    base: { ref: "main" },
+    merged_at: "2026-12-02T08:00:00Z",
+    merge_commit_sha: "merge-82"
+  };
+  for (const checks of [
+    [{ name: "quality", status: "completed", conclusion: "failure" }],
+    [{ name: "quality", status: "in_progress", conclusion: null }],
+    []
+  ]) {
+    const b = buildBoard({ mergedPulls: [merged], mergedChecks: { "merge-82": checks }, expectedBase: "main" });
+    const row = b.rows[0];
+    assert.equal(row.kind, "merged_unverified");
+    assert.notEqual(row.integration.state, "verified");
+    assert.equal(b.overview.completed, 0);
+  }
+});
+
+test("open blocked issue remains blocked even if a matching PR has merged", () => {
+  const merged = {
+    number: 83, title: "Contract: Overdue fees",
+    labels: [{ name: "ai:release" }],
+    html_url: "https://g/83",
+    head: { ref: "ai/contract-needs-you-fees-overdue", sha: "candidate" },
+    base: { ref: "main" },
+    merged_at: "2026-12-02T08:00:00Z",
+    merge_commit_sha: "merge-83"
+  };
+  const b = buildBoard({
+    issues: [issue(84, "Discovery: Overdue fees [needs-you-fees-overdue]", ["ai:blocked"])],
+    mergedPulls: [merged],
+    mergedChecks: { "merge-83": [{ name: "quality", status: "completed", conclusion: "success" }] },
+    expectedBase: "main"
+  });
+  assert.equal(b.rows[0].kind, "blocked");
+  assert.equal(b.rows[0].integration.state, "verified");
+});
+
 test("buildBoard: a running agent run is attributed to the item it works on", () => {
   const now = Date.parse("2026-11-23T10:40:00Z");
   const b = buildBoard({ backlog: parseBacklog(BACKLOG), now,
@@ -141,7 +235,7 @@ test("founder overview reports observed delivery and exact workflow evidence", (
       { name: "Quality", status: "in_progress" },
     ],
   });
-  assert.deepEqual(result.overview, { completed: 0, reportedDone: 1, ongoing: 1, blocked: 1, upcoming: 1 });
+  assert.deepEqual(result.overview, { completed: 0, mergedUnverified: 0, reportedDone: 1, ongoing: 1, blocked: 1, upcoming: 1 });
   assert.deepEqual(result.decisions.map(({ number, assignees }) => [number, assignees]), [[1, ["owner"]]]);
   assert.deepEqual(result.quality, [{ name: "Quality", conclusion: "failure", commit: "abc", url: "https://example.test/1" }]);
 });

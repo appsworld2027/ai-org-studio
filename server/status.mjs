@@ -91,7 +91,14 @@ export function stageOf(labels = []) {
 
 // Builds the board: one row per backlog feature plus any loop item not on the backlog.
 // issues: GitHub issues+PRs (REST shape); runs: workflow runs; previews: { [exact PR head SHA]: verified URL }.
-export function buildBoard({ backlog = [], issues = [], runs = [], previews = {}, protectedPreviews = {}, jobs = {}, checks = {}, now = Date.now() }) {
+export function mergeCheckState(checks = []) {
+  if (!Array.isArray(checks) || checks.length === 0) return "unknown";
+  if (checks.some((check) => check.status !== "completed")) return "pending";
+  if (checks.some((check) => !["success", "skipped", "neutral"].includes(check.conclusion))) return "failed";
+  return checks.some((check) => check.conclusion === "success") ? "verified" : "unknown";
+}
+
+export function buildBoard({ backlog = [], issues = [], mergedPulls = [], mergedChecks = {}, expectedBase = null, runs = [], previews = {}, protectedPreviews = {}, jobs = {}, checks = {}, now = Date.now() }) {
   const rows = new Map();
   for (const b of backlog) rows.set(b.slug, { slug: b.slug, title: b.title, ref: b.ref, stage: "idea", who: b.done ? "Backlog marked done (unverified)" : "Queued", kind: b.done ? "reported_done" : "queued", items: [] });
   const loopItems = issues.filter((i) => (i.labels || []).some((l) => String(l.name || l).startsWith("ai:")));
@@ -106,6 +113,47 @@ export function buildBoard({ backlog = [], issues = [], runs = [], previews = {}
     const rank = (s) => STAGES.findIndex((x) => x.id === s);
     if (st.kind === "blocked") Object.assign(row, { stage: row.stage, who: st.who, kind: "blocked" });
     else if (row.kind !== "blocked" && (row.kind === "queued" || rank(st.stage) >= rank(row.stage))) Object.assign(row, { stage: st.stage, who: st.who, kind: st.kind });
+    rows.set(slug, row);
+  }
+  // A merged PR is a reported integration event, not completion by itself.
+  // Completion requires a configured intended parent plus successful post-merge checks on the exact merge SHA.
+  for (const pr of mergedPulls) {
+    const labels = (pr.labels || []).map((label) => label.name || label);
+    const st = stageOf(labels);
+    if (!st || !pr.merged_at) continue;
+    const slug = slugOf(pr.title) || slugOf(pr.head?.ref || pr.branch || "") || `item-${pr.number}`;
+    const row = rows.get(slug) || { slug, title: pr.title.replace(/\s*\[[a-z0-9-]+\]\s*$/, ""), ref: "", stage: "idea", who: "", kind: "queued", items: [] };
+    const mergeSha = pr.merge_commit_sha || null;
+    const base = pr.base?.ref || null;
+    const checkState = mergeSha ? mergeCheckState(mergedChecks[mergeSha] || []) : "unknown";
+    const parentKnown = typeof expectedBase === "string" && expectedBase.length > 0;
+    const parentMatches = parentKnown && base === expectedBase;
+    const verified = Boolean(parentMatches && checkState === "verified");
+    row.items.push({
+      number: pr.number, title: pr.title, isPR: true, url: pr.html_url,
+      branch: pr.head?.ref || "", commit: pr.head?.sha || null,
+      mergeCommit: mergeSha, mergedAt: pr.merged_at, base,
+      assignees: (pr.assignees || []).map((assignee) => assignee.login),
+      labels, ...st
+    });
+    row.integration = {
+      state: verified ? "verified" : "reported",
+      url: pr.html_url || "",
+      base,
+      mergeCommit: mergeSha,
+      mergedAt: pr.merged_at,
+      checks: checkState,
+      expectedBase: parentKnown ? expectedBase : null,
+      reason: verified ? "" : !parentKnown
+        ? "The intended parent branch is not configured for this product."
+        : !parentMatches
+          ? "The merged PR target does not match the configured intended parent."
+          : checkState !== "verified"
+            ? "Post-merge checks on the exact merge commit are not verified."
+            : "Integration evidence is incomplete."
+    };
+    if (verified) Object.assign(row, { stage: "release", who: "Verified integration", kind: "done" });
+    else if (row.kind !== "blocked" && row.kind !== "done") Object.assign(row, { stage: st.stage, who: "Merged PR; integration verification pending", kind: "merged_unverified" });
     rows.set(slug, row);
   }
   // Agents running right now: in-progress runs of the agents workflow, matched to items by title.
@@ -160,13 +208,14 @@ export function buildBoard({ backlog = [], issues = [], runs = [], previews = {}
   }
   const list = [...rows.values()];
   const waiting = list.filter((r) => r.kind === "founder");
-  const next = backlog.find((b) => !b.done && !list.some((r) => r.slug === b.slug && r.kind !== "queued"));
+  const next = backlog.find((b) => !b.done && (!list.some((r) => r.slug === b.slug) || list.some((r) => r.slug === b.slug && ["queued", "merged_unverified"].includes(r.kind))));
   const decisions = list.flatMap((row) => row.items.filter((item) => item.labels.includes("ai:founder-decision") && !item.labels.includes("ai:blocked")));
   const quality = runs.filter((run) => run.status === "completed" && /quality|checks|qa|acceptance|verif/i.test(run.name || "")).slice(0, 6)
     .map((run) => ({ name: run.name, conclusion: run.conclusion, commit: run.head_sha, url: run.html_url }));
   const previewPending = list.filter((row) => row.kind === "preview_pending").length;
   const overview = {
     completed: list.filter((row) => row.kind === "done").length,
+    mergedUnverified: list.filter((row) => row.kind === "merged_unverified").length,
     reportedDone: list.filter((row) => row.kind === "reported_done").length,
     blocked: list.filter((row) => row.kind === "blocked").length,
     upcoming: list.filter((row) => row.kind === "queued").length,

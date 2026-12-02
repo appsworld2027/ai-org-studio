@@ -160,12 +160,17 @@ async function addProduct({ repo, name, productionUrl }) {
 const boards = new Map();
 async function loadBoard(p) {
   const R = `repos/${p.repo}`;
-  const [issues, pulls, runs, comments, backlogFile] = await Promise.all([
-    ghJson(`${R}/issues?state=open&per_page=100`), ghJson(`${R}/pulls?state=open&per_page=100`), ghJson(`${R}/actions/runs?per_page=25`),
+  const [issues, pulls, mergedPullsResponse, runs, comments, backlogFile] = await Promise.all([
+    ghJson(`${R}/issues?state=open&per_page=100`), ghJson(`${R}/pulls?state=open&per_page=100`),
+    ghJson(`${R}/pulls?state=closed&sort=updated&direction=desc&per_page=50`),
+    ghJson(`${R}/actions/runs?per_page=25`),
     ghJson(`${R}/issues/comments?sort=created&direction=desc&per_page=40`), ghJson(`${R}/contents/${p.backlog || "docs/product/BACKLOG.md"}`).catch(() => null),
   ]);
   const prBy = Object.fromEntries((pulls || []).map((x) => [x.number, x]));
   for (const i of issues) if (i.pull_request && prBy[i.number]) Object.assign(i, { branch: prBy[i.number].head.ref, head: prBy[i.number].head });
+  const mergedPulls = (Array.isArray(mergedPullsResponse) ? mergedPullsResponse : []).filter(pr =>
+    pr.merged_at && pr.merge_commit_sha && (pr.labels || []).some(label => String(label.name || label).startsWith("ai:"))
+  ).slice(0, 20);
   const backlog = backlogFile?.content ? parseBacklog(Buffer.from(backlogFile.content, "base64").toString("utf8")) : [];
   const previews = {};
   await Promise.all(issues.filter((x) => x.pull_request && x.labels.some((l) => l.name === "ai:founder-test") && x.head?.sha).map(async (item) => {
@@ -179,10 +184,17 @@ async function loadBoard(p) {
   await Promise.all(agentRuns.map(async (r) => { try { jobDetails[r.id] = ((await ghJson(`${R}/actions/runs/${r.id}/jobs`))?.jobs || []); jobs[r.id] = jobDetails[r.id].flatMap((j) => j.steps || []); } catch { /* tool stays Unknown */ } }));
   const checks = {};
   await Promise.all(issues.filter((i) => i.pull_request && i.head?.sha && i.labels.some((l) => String(l.name).startsWith("ai:"))).slice(0, 8).map(async (i) => { try { checks[i.head.sha] = ((await ghJson(`${R}/commits/${i.head.sha}/check-runs?per_page=30`))?.check_runs || []).map((c) => ({ name: c.name, status: c.status, conclusion: c.conclusion })); } catch { /* tests stay unknown */ } }));
-  const b = buildBoard({ backlog, issues, runs: wr, previews, protectedPreviews, jobs, checks });
+  const mergedChecks = {};
+  await Promise.all(mergedPulls.slice(0, 8).map(async (pr) => {
+    const sha = pr.merge_commit_sha;
+    if (!sha || mergedChecks[sha]) return;
+    try { mergedChecks[sha] = ((await ghJson(`${R}/commits/${sha}/check-runs?per_page=30`))?.check_runs || []).map((c) => ({ name: c.name, status: c.status, conclusion: c.conclusion })); }
+    catch { mergedChecks[sha] = []; }
+  }));
+  const b = buildBoard({ backlog, issues, mergedPulls, mergedChecks, expectedBase: p.baseBranch || null, runs: wr, previews, protectedPreviews, jobs, checks });
   b.roster = rosterFrom({ rows: b.rows, working: b.working, comments: comments || [] });
   b.workflowEvidence = workflowEvidenceFrom(wr, jobDetails);
-  return { ...b, aiOrg: issues.some((i) => i.labels.some((l) => String(l.name).startsWith("ai:"))) || backlog.length > 0, feed: feedFrom(comments), app: appTarget({ productionUrl: p.productionUrl, demo: b.demo, previewPending: b.previewProtectionPending }), updatedAt: new Date().toISOString() };
+  return { ...b, aiOrg: issues.some((i) => i.labels.some((l) => String(l.name).startsWith("ai:"))) || mergedPulls.length > 0 || backlog.length > 0, feed: feedFrom(comments), app: appTarget({ productionUrl: p.productionUrl, demo: b.demo, previewPending: b.previewProtectionPending }), updatedAt: new Date().toISOString() };
 }
 async function board(p) {
   const c = boards.get(p.id) || { at: 0, data: null, error: null, pending: null }; boards.set(p.id, c);

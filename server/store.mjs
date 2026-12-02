@@ -26,7 +26,7 @@ export function makeStore(dir = process.env.STUDIO_HOME || join(HOME, ".ai-org-s
     get(id) { return this.list().find((p) => p.id === id) || null; },
     save(p) {
       const all = this.raw(), i = all.findIndex((x) => x.id === p.id);
-      const clean = { id: p.id, name: p.name, repo: p.repo, dir: p.dir, productionUrl: p.productionUrl || "", backlog: p.backlog || "docs/product/BACKLOG.md", prototypes: p.prototypes || [] };
+      const clean = { id: p.id, name: p.name, repo: p.repo, dir: p.dir, productionUrl: p.productionUrl || "", baseBranch: typeof p.baseBranch === "string" && /^[A-Za-z0-9._/-]{1,100}$/.test(p.baseBranch) ? p.baseBranch : "", backlog: p.backlog || "docs/product/BACKLOG.md", prototypes: p.prototypes || [] };
       if (i >= 0) all[i] = clean; else all.push(clean);
       writeJson("products.json", { products: all }); return { ...clean, dir: expand(clean.dir) };
     },
