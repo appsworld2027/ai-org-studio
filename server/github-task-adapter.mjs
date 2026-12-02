@@ -83,7 +83,7 @@ export function createGithubTaskAdapter({ run = runGh, allowedRepositories = [],
     const stage = labels.find(label => /^ai:[a-z-]+$/.test(label)) || "";
     const contractReady = comments.some(comment =>
       typeof comment?.body === "string" &&
-      /<!--\\s*ai-org:contract-ready\\s+[a-z0-9._-]+\\s*-->/i.test(comment.body)
+      /<!--\s*ai-org:contract-ready\s+[a-z0-9._-]+\s*-->/i.test(comment.body)
     );
     const approvalReady = issue.state === "open" && stage === "ai:founder-decision" && contractReady;
     let actor = null;
@@ -121,7 +121,7 @@ export function createGithubTaskAdapter({ run = runGh, allowedRepositories = [],
     if (
       typeof body !== "string" ||
       body.length > 5000 ||
-      !(body === "/approve" || /^\\/changes\\s+\\S/.test(body))
+      !(body === "/approve" || /^\/changes\s+\S/.test(body))
     ) {
       throw new Error("Only a bounded /changes message or the explicit /approve action is allowed");
     }
