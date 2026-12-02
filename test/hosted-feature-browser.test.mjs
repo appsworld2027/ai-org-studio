@@ -29,7 +29,7 @@ test("a previous intake poll cannot overwrite the newest request's evidence", as
       removeItem: key => storage.delete(key),
     },
     fetch: async path => routes.get(path),
-    clearTimeout, setTimeout,
+    clearTimeout, setTimeout: () => 0,
   });
   await new Promise(resolve => setImmediate(resolve));
   element("feature-idea").value = "Filter reminders";

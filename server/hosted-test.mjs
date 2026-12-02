@@ -107,7 +107,8 @@ export function makeHostedTest({ env = process.env, request = fetch } = {}) {
           let pilot = null;
           if (run.conclusion === "success") {
             const deliveries = await github(`${API}/workflows/reminder-pilot.yml/runs?event=workflow_run&branch=main&per_page=50`, { token }).catch(() => null);
-            const row = deliveries?.workflow_runs?.find(candidate =>
+            const runs = Array.isArray(deliveries?.workflow_runs) ? deliveries.workflow_runs : [];
+            const row = runs.find(candidate =>
               candidate.display_title === `Reminder preview intake ${id}` && candidate.event === "workflow_run" &&
               candidate.head_branch === "main" && candidate.path === ".github/workflows/reminder-pilot.yml" &&
               Number.isSafeInteger(candidate.id) && candidate.id > 0);

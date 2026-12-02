@@ -9,6 +9,7 @@ let waitDeadline;
 let featureRun;
 let featureTimer;
 let featureGeneration = 0;
+let featureLookupUntil = 0;
 
 async function refreshFeature() {
   const generation = featureGeneration;
@@ -32,7 +33,10 @@ async function refreshFeature() {
         run.pilot.conclusion === "success" ? "AI Org verified the approved reminder preset. The reviewed preview is available above." :
           `AI Org pilot ended with status ${run.pilot.conclusion || "unknown"}. Open the evidence for details.`;
     }
-    if (run.status !== "completed" || (run.pilot && run.pilot.status !== "completed")) featureTimer = setTimeout(refreshFeature, 8000);
+    const lookingForPilot = run.conclusion === "success" && !run.pilot && Date.now() < featureLookupUntil;
+    if (run.status !== "completed" || lookingForPilot || (run.pilot && run.pilot.status !== "completed")) {
+      featureTimer = setTimeout(refreshFeature, 8000);
+    }
   } catch (error) {
     if (generation === featureGeneration && id === featureRun) {
       find("feature-status").textContent = error.message;
@@ -61,6 +65,7 @@ find("feature-form").addEventListener("submit", async event => {
       body: JSON.stringify({ idea: input.value }),
     });
     featureRun = result.id;
+    featureLookupUntil = Date.now() + 90000;
     sessionStorage.setItem("studio.featureRun", String(result.id));
     input.value = "";
     find("feature-evidence").href = result.url;
