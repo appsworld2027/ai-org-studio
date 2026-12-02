@@ -3,8 +3,8 @@ services:
     name: ai-org-studio-test
     runtime: node
     plan: free
-    buildCommand: node --check server/hosted-test.mjs
-    startCommand: node server/hosted-test.mjs
+    buildCommand: bash bin/render-build.sh
+    startCommand: bash bin/render-studio.sh
     healthCheckPath: /healthz
     autoDeployTrigger: commit
     envVars:

@@ -39,6 +39,8 @@ import { UPLOAD_DIR, UPLOAD_MAX, safeUploadName, readRaw, ensureIgnored, pruneUp
 import { publicUrl, platform } from "./platform.mjs";
 import { ENGINE_MODELS, plan as teamPlanFor, parseAgent, canonicalWorkerModelAvailability } from "./team.mjs";
 import { readWorkerPolicy, workerPolicyNote } from "./worker-policy.mjs";
+import { makeHostedTest } from "./hosted-test.mjs";
+import { makeHostedSignIn } from "./hosted-signin.mjs";
 import { legacyEnginesEnabled } from "./legacy-engine-policy.mjs";
 
 scrubPaidEnv();
@@ -64,7 +66,24 @@ const founderInbox = createFounderInbox(
 const garage = makeGarage({ dir: expand(process.env.STUDIO_GARAGE || "~/studio-garage"), repo: process.env.STUDIO_GARAGE_REPO || "", gh: process.env.STUDIO_GH || "gh", log: (...a) => console.log(new Date().toISOString().slice(11, 19), ...a) });
 const connectors = makeConnectors({ dir: store.dir, root: resolve(dirname(fileURLToPath(import.meta.url)), ".."), log: (...a) => console.log(new Date().toISOString().slice(11, 19), ...a) });
 const settings = (() => { try { return JSON.parse(readFileSync(process.env.STUDIO_CONFIG || join(ROOT, "studio.config.json"), "utf8")); } catch { return {}; } })();
-const PORT = Number(process.env.STUDIO_PORT || settings.port || 8484);
+const hosted = process.env.STUDIO_HOSTED_FULL === "true";
+const hostedEnv = { ...process.env, STUDIO_GITHUB_USER_IDS: "352282836" };
+const hostedCompanion = hosted ? makeHostedTest({ env: hostedEnv }) : null;
+const hostedSignIn = hosted ? makeHostedSignIn({
+  env: hostedEnv,
+  request: fetch,
+  api: async (path, { token }) => {
+    if (path !== "user") throw Error("Unsupported GitHub sign-in request");
+    const response = await fetch("https://api.github.com/user", {
+      headers: { Authorization: `Bearer ${token}`, Accept: "application/vnd.github+json" },
+      redirect: "error", signal: AbortSignal.timeout(15000),
+    });
+    if (!response.ok) throw Error("GitHub sign-in verification failed");
+    return response.json();
+  },
+}) : null;
+if (hosted && !hostedSignIn.configured) throw Error("Full Studio GitHub sign-in settings are incomplete");
+const PORT = Number(process.env.STUDIO_PORT || (hosted && process.env.PORT) || settings.port || 8484);
 const HOST = process.env.STUDIO_HOST || "0.0.0.0";
 const TOKEN = process.env.STUDIO_TOKEN || randomBytes(18).toString("base64url");
 const GH = process.env.STUDIO_GH || "gh";
@@ -79,10 +98,11 @@ if (!store.products.raw().length && Array.isArray(settings.products)) for (const
 // ---------- auth: a random key in the first URL, then an HttpOnly cookie ----------
 const COOKIE = "studio_key";
 const same = (a = "", b = "") => a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
-const cookieOk = (req) => { const m = (req.headers.cookie || "").match(new RegExp(`(?:^|;\\s*)${COOKIE}=([^;]+)`)); return !!m && same(m[1], TOKEN); };
+const cookieOk = (req) => { if (hostedSignIn) return Boolean(hostedSignIn.user(req)); const m = (req.headers.cookie || "").match(new RegExp(`(?:^|;\\s*)${COOKIE}=([^;]+)`)); return !!m && same(m[1], TOKEN); };
 // Cross-site protection for WebSockets and state-changing requests. Proxies (Cloud Shell, Codespaces) may rewrite Host.
 function originOk(req) {
   const o = req.headers.origin; if (!o) return false;
+  if (hostedSignIn) return o === hostedSignIn.origin && req.headers["sec-fetch-site"] !== "cross-site";
   let host; try { host = new URL(o).host; } catch { return false; }
   const pub = publicUrl(PORT); let pubHost = ""; try { pubHost = new URL(pub).host; } catch { /* none */ }
   const ok = [req.headers.host, req.headers["x-forwarded-host"], pubHost, process.env.STUDIO_ALLOW_HOST].filter(Boolean).map((h) => String(h).split(",")[0].trim());
@@ -207,7 +227,7 @@ function prototype(p, name) {
 }
 
 // ---------- legacy local terminal engines: separate from canonical AI Org execution ----------
-const LEGACY_ENGINES_ENABLED = legacyEnginesEnabled(process.env);
+const LEGACY_ENGINES_ENABLED = !hosted && legacyEnginesEnabled(process.env);
 const LEGACY_ENGINE_DISABLED = "Legacy Claude/Codex subscription adapters are disabled. Studio uses the free-only canonical AI Org route; local helper choices are advisory only.";
 const TERMINAL = LEGACY_ENGINES_ENABLED ? {
   claude: { name: "Claude Code (test fixture)", cmd: process.env.STUDIO_CMD_CLAUDE || `bash ${join(ROOT, "e2e/fake/claude")}` },
@@ -322,9 +342,10 @@ async function chatTurn(p, chatId, text, auto, effort, wsEmit) {
     store.chats.save(p.id, c);
     if (effort) { c.effort = effort; }
     // Connected apps (MCP) for this turn; started fresh so new connections apply at once, stopped afterwards.
-    L.apps = await openApps(connectors.servers(), { env: ENGINE_ENV, log }).catch(() => ({ tools: [], problems: [], close() {} }));
+    L.apps = await openApps(hosted ? [] : connectors.servers(), { env: ENGINE_ENV, log }).catch(() => ({ tools: [], problems: [], close() {} }));
     if (L.apps.problems.length) emit({ t: "note", message: `Some connected apps did not start: ${L.apps.problems.join("; ").slice(0, 300)}` });
     await runTurn({ messages: c.messages, provider: pc, model: c.model, effort: c.effort, root: garage.ready() ? { product: p.dir, garage: garage.ensureProduct(p) } : p.dir, systemPrompt: systemPromptFor(p), signal: ac.signal, emit, apps: L.apps.tools, freeOnly: true, maxRounds: 12,
+      allowedTools: hosted ? ["list_files", "read_file", "search", "ask_user"] : null,
       auto, approve: (call) => new Promise((ok) => L.pending.set(call.id, ok)),
       askUser: (q) => new Promise((ok) => L.pending.set(q.id, ok)) });
   } catch (e) { if (!ac.signal.aborted) emit({ t: "error", message: e.message }); }
@@ -419,9 +440,26 @@ const server = http.createServer(async (req, res) => {
   try {
     const url = new URL(req.url, "http://x"), path = url.pathname;
     if (path === "/healthz") return send(res, 200, "ok");
+    if (hostedSignIn) {
+      if (path === "/web-test" || path === "/hosted-test.css" || path === "/hosted-test.js" ||
+          path === "/api/quality" || path === "/api/logout" || path === "/api/features" ||
+          path.startsWith("/api/features/") || path.startsWith("/pilot/")) {
+        if (path === "/web-test") req.url = "/";
+        hostedCompanion.emit("request", req, res);
+        return;
+      }
+      if (req.method === "GET" && ["/auth/github", "/auth/github/callback"].includes(path)) {
+        const result = path.endsWith("/callback") ? await hostedSignIn.complete(req, url.searchParams) : hostedSignIn.begin();
+        return send(res, 302, "", "text/plain", result);
+      }
+      if (!cookieOk(req) && path === "/" && req.method === "GET") {
+        return send(res, 200, '<!doctype html><meta charset="utf-8"><title>AI Org Studio</title><link rel="stylesheet" href="/signin.css"><main><h1>AI Org Studio</h1><a href="/auth/github">Sign in with GitHub</a></main>', "text/html; charset=utf-8");
+      }
+      if (req.method === "GET" && path === "/signin.css") return send(res, 200, readFileSync(join(ROOT,"public/hosted-test.css")), "text/css");
+    }
     // The key may arrive as ?k=… or, when typed after Cloud Shell's own "?authuser=0", as "?authuser=0?k=…".
     const k = url.searchParams.get("k") || (String(req.url).match(/[?&]k=([A-Za-z0-9_-]{16,})/) || [])[1] || "";
-    if (k) {
+    if (k && !hostedSignIn) {
       if (!same(k, TOKEN)) return send(res, 401, "Wrong Studio key. Use the link printed when the Studio started.");
       if (req.headers["x-forwarded-host"]) rememberPublicUrl(`https://${String(req.headers["x-forwarded-host"]).split(",")[0].trim()}`);
       return send(res, 302, "", "text/plain", { Location: "/", "Set-Cookie": `${COOKIE}=${TOKEN}; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=2592000` });
@@ -678,6 +716,9 @@ if (req.method === "GET") {
       return json(res, 200, await feedbackUsage(p));
     }
     // ---------- Apps (connectors) ----------
+    if (hosted && path.startsWith("/api/apps/") && req.method !== "GET") {
+      return json(res, 403, { error: "Local connectors are unavailable in hosted Studio." });
+    }
     if (path === "/api/apps" && req.method === "GET") return json(res, 200, { apps: connectors.list() });
     if ((m = path.match(/^\/api\/apps\/([a-z][a-z0-9-]{1,30})$/))) {
       if (req.method === "PUT") { const b = await readBody(req, 64 << 10); try { return json(res, 200, connectors.set(m[1], { enabled: b.enabled, keys: b.keys, custom: b.custom })); } catch (e) { return json(res, 400, { error: e.message }); } }
