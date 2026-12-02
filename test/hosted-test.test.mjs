@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { once } from "node:events";
 import { test } from "node:test";
 import { spawnSync } from "node:child_process";
@@ -88,6 +90,16 @@ test("approved testers can run offline checks while only the founder can submit 
   assert.deepEqual(dispatches, [{ ref: "main", inputs: { offline_fcc_probe: "true" } }]);
   const owner = await signIn(352282836);
   const founderHeaders = { Cookie: owner.headers.getSetCookie()[1].split(";")[0], Origin: origin, "Content-Type": "application/json" };
+  assert.equal((await http("/pilot/reminders")).status, 401);
+  assert.equal((await http("/pilot/reminders/config", { headers: headers[0] })).status, 403);
+  const pilotConfig = await http("/pilot/reminders/config", { headers: founderHeaders });
+  assert.equal(pilotConfig.status, 200);
+  const configBytes = Buffer.from(await pilotConfig.arrayBuffer());
+  assert.equal(JSON.parse(configBytes).defaultFilter, "all");
+  const evidence = JSON.parse(readFileSync(new URL("../docs/pilot-evidence/reminder-filter/evidence.json", import.meta.url)));
+  assert.equal(createHash("sha256").update(configBytes).digest("hex"), evidence.independentReview.candidateSha256);
+  assert.equal(evidence.independentReview.verdict, "APPROVE");
+  assert.match(await (await http("/pilot/reminders", { headers: founderHeaders })).text(), /Your reminder list/);
   const submit = (body, headers = founderHeaders) => http("/api/features", { method: "POST", headers, body });
   assert.equal((await submit('{"idea":"valid"}', headers[0])).status, 403);
   assert.equal((await submit('{"idea":"valid"}', { ...founderHeaders, Origin: "https://elsewhere.example" })).status, 403);

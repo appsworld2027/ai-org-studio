@@ -15,6 +15,12 @@ const assets = {
   "/hosted-test.js": ["../public/hosted-test.js", "text/javascript; charset=utf-8"],
   "/hosted-test.css": ["../public/hosted-test.css", "text/css; charset=utf-8"],
 };
+const pilotAssets = {
+  "/pilot/reminders": ["../public/reminder-pilot.html", "text/html; charset=utf-8"],
+  "/pilot/reminders.js": ["../public/reminder-pilot.js", "text/javascript; charset=utf-8"],
+  "/pilot/reminders.css": ["../public/reminder-pilot.css", "text/css; charset=utf-8"],
+  "/pilot/reminders/config": ["../public/reminder-filter.json", "application/json; charset=utf-8"],
+};
 const headers = {
   "Cache-Control": "no-store",
   "Referrer-Policy": "no-referrer",
@@ -73,6 +79,11 @@ export function makeHostedTest({ env = process.env, request = fetch } = {}) {
       if (!signin.configured) return send(503, { error: "GitHub sign-in is awaiting setup." });
       const user = signin.user(req);
       if (!user) return send(401, { error: "Sign in with an approved GitHub account." });
+      if (req.method === "GET" && Object.hasOwn(pilotAssets, path)) {
+        if (user.id !== founderId) return send(403, { error: "The reviewed pilot is available to the founder." });
+        const [file, type] = pilotAssets[path];
+        return send(200, readFileSync(new URL(file, import.meta.url), "utf8"), { "Content-Type": type });
+      }
       if (req.method === "GET" && path === "/api/quality") {
         return send(200, { ...(await quality.status()), login: user.login, canRun: !!token, canSubmitFeature: !!token && user.id === founderId });
       }
