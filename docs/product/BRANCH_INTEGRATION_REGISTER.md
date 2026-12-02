@@ -58,3 +58,21 @@ The three retirement candidates were compared against `main` immediately before 
 - Do not delete a branch unless its PR is merged and the branch compares as zero commits ahead of the receiving parent.
 - Keep the active remediation branch until its PR is merged and post-merge verification is complete.
 - A PR, passing feature-branch tests or a merged commit alone does not complete the task; reconcile the remote branch register and post-merge checks.
+
+
+## Latest remote reconciliation — 2 December 2026
+
+This inventory supersedes the earlier task-start snapshot above. It was read from the live GitHub remote before this update. No remote branch was deleted.
+
+| Branch | Head SHA | Comparison to current main `e251d7d6d5e6943d7dcc1998de72ac34627eb52d` | State / action |
+|---|---|---:|---|
+| `main` | `e251d7d6d5e6943d7dcc1998de72ac34627eb52d` | receiving parent | Current main; Studio checks #46934554699 and GitLab mirror #46934554737 succeeded |
+| `Gemini-studio-p0-execution` | `6cf531cee872cf7458cea90112ab3bb1208cd124` | merged via PR #65; merge SHA is current main | Integrated; branch retained, not deleted |
+| `chatgpt-full-studio-render` | `dc32255da2fa27a1ef1cc0cbb9199b3080dc257b` | 7 ahead / 8 behind | Unmerged idea-intake and draft-preservation changes; must be reviewed and integrated |
+| `chatgpt-provider-neutral-status` | `ca409376d4342c780fe2a116eb7fdfe8738c78af` | 14 ahead / 9 behind | Unmerged hosted-test/pilot-correlation changes; review scope before integration |
+| `chatgpt-studio-audit-fixes` | `a157be38a02334a152260177f0d0f997082ae6cb` | 16 ahead / 15 behind | PR #56 open; preview trust, backlog, branch governance and status fixes |
+
+- Current remote ChatGPT refs: **3** (policy maximum: 3). No new ChatGPT branch may be created until a ref is integrated and the count is rechecked.
+- Current remote Gemini refs: **1**; that branch is already integrated by PR #65 and is retained because no deletion is authorized in this task.
+- PR #56 exact-head Studio checks #46808367334 previously passed 247/247 unit tests and 37/37 browser E2E checks. Its branch-policy run #46808367252 is historical and failed on the then-current count of four ChatGPT refs. The live count is now three; rerun the policy check before merging.
+- All existing branch refs are preserved. Any future retirement requires a fresh zero-ahead comparison against the recorded parent and explicit founder authorization.
