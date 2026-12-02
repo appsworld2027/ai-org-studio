@@ -1,5 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { dispatchTask } from "../server/task-dispatch.mjs";
 
 const manifest = {
@@ -144,4 +147,43 @@ test("Unconfirmed GitHub task cannot report success", async () => {
     }),
     /did not confirm/
   );
+});
+
+test("Task dispatch executes via bounded Studio broker and returns signed execution receipt", async () => {
+  const f = fixture();
+  const root = mkdtempSync(join(tmpdir(), "studio-broker-"));
+  try {
+    const result = await dispatchTask({
+      ...f.input,
+      manifest: {
+        executionPolicy: {
+          enabled: true,
+          allowedEngines: ["free", "claude"],
+          allowPaidFallback: false
+        }
+      },
+      requestedEngine: "claude",
+      availableEngines: { free: true, claude: true },
+      broker: {
+        provider: { id: "claude" },
+        model: "claude:opus",
+        root,
+        signingKey: "studio-hmac-key",
+        runner: async ({ emit }) => {
+          emit({ t: "tool", name: "read_file", path: "README.md", id: "t1" });
+          emit({ t: "usage", models: [{ input: 50, output: 20 }] });
+          emit({ t: "text", text: "Discovery complete and verified." });
+        }
+      }
+    });
+    assert.equal(result.status, "completed");
+    assert.equal(result.dispatchEligible, true);
+    assert.equal(result.engine, "claude");
+    assert.equal(result.executionVerified, true);
+    assert.equal(result.executionReceipt.schema, "ai-org-execution-receipt/v1");
+    assert.equal(result.executionReceipt.payload.usage.totalTokens, 70);
+    assert.match(result.executionReceipt.controllerSignature, /^hmac-sha256:[a-f0-9]{64}$/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });

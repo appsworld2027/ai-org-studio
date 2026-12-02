@@ -33,6 +33,7 @@ import { startCodex } from "./engines/codex.mjs";
 import { UPLOAD_DIR, UPLOAD_MAX, safeUploadName, readRaw, ensureIgnored, pruneUploads } from "./uploads.mjs";
 import { publicUrl, platform } from "./platform.mjs";
 import { ENGINE_MODELS, plan as teamPlanFor, parseAgent } from "./team.mjs";
+import { evaluateWorkerPolicy } from "./execution-policy.mjs";
 
 scrubPaidEnv();
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -238,16 +239,52 @@ async function teamAgents(p) {
 }
 async function teamPlan(p) {
   const saved = store.readJson("team.json", {})[p.id] || {};
-  // Default availability: what this machine can run. Free models need an NVIDIA key in the Studio (or the AI Org's GitHub secret).
+  // Default availability: what this machine and configured free providers can run.
   const has = (bin) => { try { return !!execFileSyncSafe("bash", ["-lc", `command -v ${bin}`]); } catch { return false; } };
   const nvidia = !!store.keys.get("nvidia")?.key;
-  const available = saved.availability || { "claude:opus": has("claude"), "claude:sonnet": has("claude"), "claude:haiku": has("claude"), "codex:default": has("codex"), "free:nemotron": nvidia, "free:mistral": nvidia };
+  const groq = !!store.keys.get("groq")?.key;
+  const openrouter = !!store.keys.get("openrouter")?.key;
+  const gemini = !!store.keys.get("gemini")?.key;
+  const available = saved.availability || {
+    "claude:opus": has("claude"),
+    "claude:sonnet": has("claude"),
+    "claude:haiku": has("claude"),
+    "codex:default": has("codex"),
+    "free:nemotron": nvidia,
+    "free:mistral": nvidia,
+    "free:gpt-oss-120b": groq,
+    "free:qwen-3.8-27b": groq,
+    "free:gemma-4-31b": openrouter,
+    "free:gemini-flash": gemini,
+  };
   let agents = [], error = "";
   try { agents = await teamAgents(p); } catch (e) { error = `Could not read the AI Org team: ${e.message}`; }
-  const rows = teamPlanFor({ agents, available, overrides: saved.overrides || {} });
+  const dynamicModels = Array.isArray(saved.dynamicModels) ? saved.dynamicModels : [];
+  const rows = teamPlanFor({ agents, available, overrides: saved.overrides || {}, dynamicModels, preferredEngine: saved.preferredEngine || "" });
   if (agents.length) { try { garage.publishTeam(p, { rows }); } catch (e) { log(`team export: ${e.message}`); } }
-  return { models: ENGINE_MODELS.map((m) => ({ id: m.id, name: m.name, cost: m.cost, available: !!available[m.id] })), rows, error,
-    note: `Published to the Garage as ${p.id}/team-models.json for the AI Org's background agents (the AI Org router reads it once the AI Org track adds that). In the Studio chat, pick any model directly.` };
+  return { models: ENGINE_MODELS.map((m) => ({ id: m.id, name: m.name, engine: m.engine, family: m.family, cost: m.cost, available: !!available[m.id] })), rows, error,
+    preferredEngine: saved.preferredEngine || "",
+    note: `Published to the Garage as ${p.id}/team-models.json for the AI Org router and Studio execution broker.` };
+}
+function workerPolicyFor(p, requestedEngine = "free") {
+  let manifest = null;
+  try { manifest = JSON.parse(readFileSync(join(p.dir, ".ai-org/manifest.json"), "utf8")); } catch { /* fallback default */ }
+  const has = (bin) => { try { return !!execFileSyncSafe("bash", ["-lc", `command -v ${bin}`]); } catch { return false; } };
+  const hasFree = !!(store.keys.get("nvidia")?.key || store.keys.get("groq")?.key || store.keys.get("openrouter")?.key || store.keys.get("gemini")?.key);
+  const availableEngines = {
+    free: hasFree,
+    claude: has("claude"),
+    codex: has("codex"),
+    gemini: !!store.keys.get("gemini")?.key,
+    ollama: true,
+  };
+  return evaluateWorkerPolicy({
+    manifest: manifest || { executionPolicy: { enabled: true, allowedEngines: ["free", "claude", "codex"], allowPaidFallback: false } },
+    requestedEngine,
+    availableEngines,
+    workerReady: true,
+    isolatedBrokerReady: true,
+  });
 }
 const execFileSyncSafe = (cmd, args) => { try { return require_execFileSync(cmd, args, { encoding: "utf8", timeout: 5000 }).trim(); } catch { return ""; } };
 
@@ -491,13 +528,26 @@ if (req.method === "GET") {
       const { entries, ...workers } = await workerUsage(p);
       return json(res, 200, { days, workers, ...summarize([...ledger.entries(p.id), ...entries], { since: Date.now() - days * 864e5 }) });
     }
+    if ((m = path.match(/^\/api\/products\/([a-z0-9-]+)\/worker-policy$/)) && req.method === "GET") {
+      const p = store.products.get(m[1]); if (!p) return json(res, 404, { error: "No such product" });
+      const engine = url.searchParams.get("engine") || "free";
+      return json(res, 200, workerPolicyFor(p, engine));
+    }
     if ((m = path.match(/^\/api\/products\/([a-z0-9-]+)\/team$/))) {
       const p = store.products.get(m[1]); if (!p) return json(res, 404, { error: "No such product" });
       if (req.method === "GET") return json(res, 200, await teamPlan(p));
       if (req.method === "PUT") {
         const b = await readBody(req, 16384), ov = {};
-        for (const [slug, v] of Object.entries(b.overrides || {})) if (/^[a-z0-9-]{1,40}$/.test(slug) && (v === "" || ENGINE_MODELS.some((x) => x.id === v))) { if (v) ov[slug] = v; }
-        const all = store.readJson("team.json", {}); all[p.id] = { overrides: ov, availability: b.availability && typeof b.availability === "object" ? Object.fromEntries(Object.entries(b.availability).filter(([k]) => ENGINE_MODELS.some((x) => x.id === k)).map(([k, v]) => [k, !!v])) : all[p.id]?.availability };
+        const validModelId = (v) => ENGINE_MODELS.some((x) => x.id === v) || /^[a-z0-9_-]+:[A-Za-z0-9._:/+-]{1,120}$/.test(v);
+        for (const [slug, v] of Object.entries(b.overrides || {})) if (/^[a-z0-9-]{1,40}$/.test(slug) && (v === "" || validModelId(v))) { if (v) ov[slug] = v; }
+        const all = store.readJson("team.json", {});
+        const preferredEngine = typeof b.preferredEngine === "string" && ["", "free", "claude", "codex", "gemini", "ollama"].includes(b.preferredEngine) ? b.preferredEngine : (all[p.id]?.preferredEngine || "");
+        all[p.id] = {
+          overrides: ov,
+          preferredEngine,
+          dynamicModels: Array.isArray(b.dynamicModels) ? b.dynamicModels.slice(0, 50) : (all[p.id]?.dynamicModels || []),
+          availability: b.availability && typeof b.availability === "object" ? Object.fromEntries(Object.entries(b.availability).filter(([k]) => validModelId(k)).map(([k, v]) => [k, !!v])) : all[p.id]?.availability,
+        };
         store.writeJson("team.json", all); return json(res, 200, await teamPlan(p));
       }
     }

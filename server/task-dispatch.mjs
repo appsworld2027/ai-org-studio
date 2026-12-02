@@ -1,4 +1,5 @@
-import { authorizeExecution } from "./execution-policy.mjs";
+import { evaluateWorkerPolicy } from "./execution-policy.mjs";
+import { executeBoundedStudioTask } from "./execution-broker.mjs";
 
 export async function dispatchTask({
   manifest,
@@ -6,19 +7,28 @@ export async function dispatchTask({
   title,
   description,
   requestId,
+  requestedEngine = "free",
+  assignedRole = "maya-ai-pm",
+  stage = "ai:discovery",
   availableEngines = {},
-  github
+  workerReady = true,
+  isolatedBrokerReady = true,
+  github,
+  broker = null,
 } = {}) {
-  const policy = authorizeExecution({
+  const policy = evaluateWorkerPolicy({
     manifest,
-    requestedEngine: "free",
-    availableEngines
+    requestedEngine,
+    availableEngines,
+    workerReady,
+    isolatedBrokerReady,
   });
 
-  if (!policy.allowed) {
+  if (!policy.allowed || !policy.dispatchEligible) {
     return {
       status: "paused",
-      reason: policy.reason
+      dispatchEligible: false,
+      reason: policy.reason,
     };
   }
 
@@ -53,12 +63,12 @@ export async function dispatchTask({
       description.trim(),
       "",
       "## Execution constraints",
-      "- Free engine only.",
-      "- No paid fallback.",
+      `- Authorized engine: ${policy.engine}.`,
+      "- No silent paid fallback.",
       "- No automatic merge or production deployment.",
       "- Independent QA and evidence required."
     ].join("\n"),
-    labels: ["ai:discovery", "engine:free"]
+    labels: [stage, `engine:${policy.engine}`]
   });
 
   if (
@@ -68,13 +78,41 @@ export async function dispatchTask({
     throw new Error("GitHub did not confirm a task");
   }
 
+  // If a live broker configuration is supplied, execute the bounded task immediately
+  // and return a verifiable execution receipt.
+  if (broker && typeof broker === "object") {
+    const execResult = await executeBoundedStudioTask({
+      requestId,
+      repository,
+      title: title.trim(),
+      description: description.trim(),
+      role: assignedRole,
+      stage,
+      engine: policy.engine,
+      ...broker,
+    });
+    return {
+      status: execResult.ok ? "completed" : "failed",
+      dispatchEligible: true,
+      repository,
+      taskNumber: task.number,
+      requestId,
+      assignedRole,
+      engine: policy.engine,
+      executionVerified: execResult.ok,
+      executionReceipt: execResult.receipt,
+      finalText: execResult.finalText,
+    };
+  }
+
   return {
     status: "submitted",
+    dispatchEligible: true,
     repository,
     taskNumber: task.number,
     requestId,
-    assignedRole: "maya-ai-pm",
-    engine: "free",
+    assignedRole,
+    engine: policy.engine,
     executionVerified: false
   };
 }

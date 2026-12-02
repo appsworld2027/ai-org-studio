@@ -1,11 +1,19 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { authorizeExecution } from "../server/execution-policy.mjs";
+import { authorizeExecution, evaluateWorkerPolicy } from "../server/execution-policy.mjs";
 
-const manifest = {
+const freeOnlyManifest = {
   executionPolicy: {
     enabled: true,
     allowedEngines: ["free"],
+    allowPaidFallback: false
+  }
+};
+
+const multiEngineManifest = {
+  executionPolicy: {
+    enabled: true,
+    allowedEngines: ["free", "claude", "codex"],
     allowPaidFallback: false
   }
 };
@@ -24,7 +32,7 @@ test("Disabled execution cannot launch agents", () => {
   assert.equal(authorizeExecution({
     manifest: {
       executionPolicy: {
-        ...manifest.executionPolicy,
+        ...freeOnlyManifest.executionPolicy,
         enabled: false
       }
     },
@@ -34,7 +42,7 @@ test("Disabled execution cannot launch agents", () => {
 
 test("Authorized free engine can run", () => {
   const result = authorizeExecution({
-    manifest,
+    manifest: freeOnlyManifest,
     availableEngines
   });
 
@@ -44,46 +52,90 @@ test("Authorized free engine can run", () => {
 });
 
 for (const engine of ["claude", "codex", "unknown"]) {
-  test(`Unauthorized engine ${engine} is blocked`, () => {
+  test(`Engine ${engine} is blocked when not in manifest.allowedEngines`, () => {
     assert.equal(authorizeExecution({
-      manifest,
+      manifest: freeOnlyManifest,
       requestedEngine: engine,
       availableEngines
     }).allowed, false);
   });
 }
 
-test("Free engine failure never falls back", () => {
+test("User-configured subscription engines run when authorized and available without silent fallback", () => {
+  for (const engine of ["free", "claude", "codex"]) {
+    const res = authorizeExecution({
+      manifest: multiEngineManifest,
+      requestedEngine: engine,
+      availableEngines
+    });
+    assert.equal(res.allowed, true);
+    assert.equal(res.engine, engine);
+    assert.equal(res.fallback, false);
+  }
+});
+
+test("Unavailable engine never silently falls back", () => {
   assert.equal(authorizeExecution({
-    manifest,
+    manifest: freeOnlyManifest,
     availableEngines: {
       free: false,
       claude: true,
       codex: true
     }
   }).allowed, false);
+
+  assert.equal(authorizeExecution({
+    manifest: multiEngineManifest,
+    requestedEngine: "claude",
+    availableEngines: {
+      free: true,
+      claude: false,
+      codex: true
+    }
+  }).allowed, false);
 });
 
-test("Unsafe fallback configuration is rejected", () => {
+test("Unsafe fallback configuration and unsupported engines are rejected", () => {
   assert.equal(authorizeExecution({
     manifest: {
       executionPolicy: {
-        ...manifest.executionPolicy,
+        ...freeOnlyManifest.executionPolicy,
         allowPaidFallback: true
       }
     },
     availableEngines
   }).allowed, false);
-});
 
-test("Additional unauthorized engines are rejected", () => {
   assert.equal(authorizeExecution({
     manifest: {
       executionPolicy: {
-        ...manifest.executionPolicy,
-        allowedEngines: ["free", "codex"]
+        enabled: true,
+        allowedEngines: ["free", "unknown-paid-engine"],
+        allowPaidFallback: false
       }
     },
     availableEngines
   }).allowed, false);
+});
+
+test("evaluateWorkerPolicy reflects real readiness instead of hardcoded denial", () => {
+  const ready = evaluateWorkerPolicy({
+    manifest: multiEngineManifest,
+    requestedEngine: "claude",
+    availableEngines,
+    workerReady: true,
+    isolatedBrokerReady: true
+  });
+  assert.equal(ready.dispatchEligible, true);
+  assert.equal(ready.engine, "claude");
+
+  const unisolated = evaluateWorkerPolicy({
+    manifest: multiEngineManifest,
+    requestedEngine: "free",
+    availableEngines,
+    workerReady: true,
+    isolatedBrokerReady: false
+  });
+  assert.equal(unisolated.dispatchEligible, false);
+  assert.match(unisolated.reason, /isolated/i);
 });
