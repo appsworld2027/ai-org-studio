@@ -89,6 +89,11 @@ export function createGithubTaskAdapter({ run = runGh, allowedRepositories = [],
     let actor = null;
     try { actor = await currentActor(); } catch { /* read-only conversation remains available */ }
     const canReply = approvalReady && Boolean(actor && allowedLogins.has(actor.login.toLowerCase()));
+    const replyDisabledReason = !approvalReady
+      ? "Maya has not prepared a founder decision yet."
+      : !actor || !allowedLogins.has(actor.login.toLowerCase())
+        ? "The Studio GitHub write identity is not an approved founder."
+        : "";
 
     return {
       issue: {
@@ -101,6 +106,7 @@ export function createGithubTaskAdapter({ run = runGh, allowedRepositories = [],
       stage,
       approvalReady,
       canReply,
+      replyDisabledReason,
       actorLogin: actor?.login || "",
       comments: comments
         .filter(comment => comment && Number.isSafeInteger(comment.id))
