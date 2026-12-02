@@ -178,7 +178,7 @@ try {
     await page.waitForSelector("#eMsgs .approve button:has-text('Allow')", { timeout: 20000 });
     assert(/dark mode/i.test(await chatText()), "reply text streamed into the chat");
     assert(await page.isVisible("#eMsgs .msg.ai b"), "markdown bold rendered");
-    assert(/Allow Claude Code to change files\?/.test(await chatText()), "plain-language permission card");
+    assert(/Allow Claude Code \(test fixture\) to change files\?/.test(await chatText()), "plain-language permission card");
     assert(!existsSync(join(prod, "docs/claude-idea.md")), "nothing written before Allow");
     await page.click("#eMsgs .approve button:has-text('Allow')");
     await page.waitForSelector("#eMsgs .ask .opt", { timeout: 20000 });
@@ -204,7 +204,7 @@ try {
     await page.waitForFunction(() => document.querySelectorAll("#eModel option").length >= 1, null, { timeout: 15000 });
     await page.click("#eNew"); await page.fill("#eAsk", "Create the file please"); await page.press("#eAsk", "Enter");
     await page.waitForSelector("#eMsgs .approve button:has-text('Allow')", { timeout: 25000 });
-    assert(/Allow Codex to run this\?/.test(await chatText()), "plain-language run permission");
+    assert(/Allow Codex \(test fixture\) to run this\?/.test(await chatText()), "plain-language run permission");
     await page.click("#eMsgs .approve button:has-text('Allow')");
     await page.waitForSelector("#eMsgs .msg.ai b:has-text('made-by-codex.txt')", { timeout: 30000 });
     assert(existsSync(join(prod, "made-by-codex.txt")), "command ran after Allow");
@@ -248,8 +248,8 @@ try {
     assert(!/\/bin\/bash -lc/.test(all), "no raw shell wrapper");
     const out = await page.$eval("#eMsgs .step[data-kind=read] .res pre", (p) => p.textContent).catch(() => "");
     assert(/Coach and parent app/.test(out), `command output kept: ${out}`);
-    // Real Codex only offers its plan tool to OpenAI's own models, so the checklist is checked with the recorded stand-in.
-    if (!realCodex) assert(/Read the README/.test(await page.textContent("#ePlan")), `plan checklist: ${await page.textContent("#ePlan")}`);
+    // The deterministic stand-in must always return the plan checklist.
+    assert(/Read the README/.test(await page.textContent("#ePlan")), `plan checklist: ${await page.textContent("#ePlan")}`);
     assert(/memory used/.test(await page.getAttribute("#eMeta .ctx", "aria-label")), "memory meter");
     if (process.env.STUDIO_SHOTS) await page.screenshot({ path: join(process.env.STUDIO_SHOTS, "v21-codex.png") });
   });
@@ -348,9 +348,9 @@ try {
   await check("ST-39", "Phone: the Studio fits a phone screen (chat on top, test screen below, tabs scroll)", async () => {
     const m = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
     await m.addCookies([{ name: "studio_key", value: TOKEN, url: base }]); const ph = await m.newPage(); await ph.goto(base);
-    await ph.waitForSelector("#ePane:not([hidden]), #chatPane:not([hidden])");
+    await ph.waitForSelector("#chatPane:not([hidden]) #btnSend:visible");
     const w = await ph.evaluate(() => document.documentElement.scrollWidth); assert(w <= 392, `no sideways scrolling: ${w}px`);
-    assert(await ph.isVisible("#eSend, #btnSend") && await ph.isVisible("#tab-app"), "composer and tabs visible");
+    assert(await ph.isVisible("#chatPane #btnSend") && await ph.isVisible("#tab-app"), "active composer and tabs visible");
     await m.close();
   });
   await check("ST-28", "sign-in status: shows who is signed in or offers the official sign-in", async () => {
@@ -470,8 +470,9 @@ try {
     await page.waitForFunction(() => [...document.querySelectorAll("#tracks .trk:not(.head) .name")].some(node => /overdue fees/i.test(node.innerText) && /Quinn, test author/.test(node.innerText)), null, { timeout: 10000 });
     const rows = await page.$$eval("#tracks .trk:not(.head) .name", (n) => n.map((x) => x.innerText));
     assert(rows.some((r) => /overdue fees/i.test(r) && /Quinn, test author/.test(r)), `fees row with Quinn: ${rows.join(" | ")}`);
-    assert(rows.some((r) => /shipped/.test(r)), "shipped row");
-    assert((await page.$$("#tracks .st.agent")).length >= 1, "animated 'agent working' cell");
+    assert(rows.some((r) => /Backlog marked done — integration not verified/.test(r)), "checked backlog is reported, not verified delivery");
+    assert(await page.isVisible("#founderReportedDone"), "founder dashboard explains unverified completion");
+    assert((await page.$$("#tracks .st.agent")).length >= 1, "agent assignment cell");
     assert((await page.$$("#feed a")).length >= 3, "feed");
     assert(await page.isHidden("#noAiOrg"), "AI Org detected");
     const modelCard = page.locator('.usage-card:has-text("test/served-model")').filter({ hasText: "Requested test/model-a" });
