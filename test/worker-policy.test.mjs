@@ -2,13 +2,15 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readWorkerPolicy, workerPolicyNote } from '../server/worker-policy.mjs';
 const sha = 'a'.repeat(40);
-const builder = 'groq/fixture-builder';
-const reviewer = 'groq/fixture-reviewer';
+const builder = 'example-new-provider/fixture-builder:free';
+const reviewer = 'another-provider/fixture-reviewer';
 const policy = {execution:{defaultEngine:'free',allowedEngines:['free'],allowPaidFallback:false,
- freeModels:{builder,builderPreferred:builder,reviewer,nvidiaEvaluationBuilder:'nvidia/fixture'},
+ modelFreedom:{providerSelection:'provider-agnostic',providerAllowlist:[],modelAllowlist:[],
+ discoverProviders:true,discoverModels:true,preferencesAreAdvisory:true,fallback:'any-qualified-zero-charge-route',
+ requireCurrentZeroChargeEligibility:true,requireAdapterQualification:true,requireToolCallingQualification:true,
+ requireDistinctReviewerModelFamily:true,paidInferenceAllowed:false,paidFallbackAllowed:false},
  providerPolicy:{mode:'free-only',paidFallback:false,subscriptionAuthentication:false,
- builderPreference:[builder],independentReviewer:reviewer,nvidiaReviewerEnabled:false,
- nvidiaMode:'supervised-synthetic-evaluation-only',evaluationBuilderPreference:['nvidia/fixture',builder],
+ builderPreference:[builder],independentReviewer:reviewer,
  reviewerModelFamilyMustDifferFromBuilder:true,eligibilityRequired:true,eligibilityVariable:'AI_ORG_PROVIDER_ELIGIBILITY',
  billingGuard:'provider-enforced-no-charge',unverifiedAction:'pause',receiptMaxAgeDays:30}}};
 function fixture(doc=policy, commit=sha) {
@@ -33,7 +35,7 @@ test('configured policy is bound to exact handbook revision, not a model availab
 });
 test('invalid policy or missing remote evidence never substitutes local models',async()=>{
  for(const doc of [{}, {...policy,execution:{...policy.execution,allowPaidFallback:true}},
-  {...policy,execution:{...policy.execution,providerPolicy:{...policy.execution.providerPolicy,independentReviewer:builder}}}]) {
+  {...policy,execution:{...policy.execution,modelFreedom:{...policy.execution.modelFreedom,modelAllowlist:[builder]}}}]) {
   const p=await readWorkerPolicy({ghJson:fixture(doc).ghJson,readManifest:()=> '{}'});
   assert.equal(p.status,'unavailable');
   assert.equal(p.reviewer,undefined);
@@ -52,4 +54,15 @@ test('absent manifest uses explicit default handbook, invalid commit does not lo
  const p=await readWorkerPolicy({ghJson,readManifest:()=>{throw Object.assign(Error('missing'),{code:'ENOENT'})}});
  assert.deepEqual(calls,['repos/appsworld2027/parent-plus-ai-org/commits/main']);
  assert.equal(p.status,'unavailable');
+});
+
+test('advisory model preferences can be absent without disabling policy visibility',async()=>{
+ const doc=structuredClone(policy);
+ delete doc.execution.providerPolicy.builderPreference;
+ delete doc.execution.providerPolicy.independentReviewer;
+ const p=await readWorkerPolicy({ghJson:fixture(doc).ghJson,readManifest:()=> '{}'});
+ assert.equal(p.status,'configured-unverified');
+ assert.equal(p.dispatchEligible,false);
+ assert.deepEqual(p.builders,[]);
+ assert.equal(p.reviewer,undefined);
 });
