@@ -59,7 +59,7 @@ export async function runBranchPolicy(env = process.env) {
   const repository = env.GITHUB_REPOSITORY;
   const token = env.GITHUB_TOKEN;
   if (!repository || !token) throw new Error("GITHUB_REPOSITORY and GITHUB_TOKEN are required");
-  const currentBranch = env.GITHUB_HEAD_REF || (env.GITHUB_REF_NAME === "main" ? "" : env.GITHUB_REF_NAME || "");
+  const currentBranch = env.GITHUB_EVENT_NAME === "delete" || env.GITHUB_REF_TYPE === "tag" ? "" : env.GITHUB_HEAD_REF || (env.GITHUB_REF_NAME === "main" ? "" : env.GITHUB_REF_NAME || "");
   const nameCheck = currentBranch ? validateToolBranchName(currentBranch) : { valid: true, tool: null };
   if (!nameCheck.valid) throw new Error(`Invalid ${nameCheck.tool} branch name "${currentBranch}". Expected prefix ${nameCheck.expectedPrefix} followed by a lowercase purpose slug.`);
   const branches = await fetchAllBranches(repository, token);
