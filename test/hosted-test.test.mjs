@@ -3,23 +3,34 @@ import { once } from "node:events";
 import { test } from "node:test";
 import { makeHostedTest } from "../server/hosted-test.mjs";
 
-test("hosted Studio authenticates roles and dispatches only the synthetic quality workflow", async t => {
-  const founder = "f".repeat(40);
-  const tester = "t".repeat(40);
+test("approved GitHub accounts share only the hosted offline dispatch permission", async t => {
+  const origin = "https://studio.example";
   const dispatches = [];
   const server = makeHostedTest({
     env: {
-      STUDIO_FOUNDER_KEYS: founder,
-      STUDIO_TESTER_KEYS: tester,
-      STUDIO_ACTIONS_TOKEN: "mock-token",
+      RENDER_EXTERNAL_URL: origin,
+      STUDIO_GITHUB_CLIENT_ID: "mock-client",
+      STUDIO_GITHUB_CLIENT_SECRET: "mock-client-secret",
+      STUDIO_SESSION_SECRET: "s".repeat(48),
+      STUDIO_GITHUB_USER_IDS: "1,2",
+      STUDIO_ACTIONS_TOKEN: "mock-actions",
     },
     request: async (url, options) => {
       const { pathname } = new URL(url);
-      if (pathname === "/user") return Response.json({ login: "appsworld2027" });
+      if (pathname === "/login/oauth/access_token") {
+        assert.ok(options.body.get("code_verifier"));
+        assert.equal(options.body.get("redirect_uri"), origin + "/auth/github/callback");
+        return Response.json({ access_token: options.body.get("code") });
+      }
+      if (pathname === "/user") {
+        const identity = options.headers.Authorization.replace("Bearer ", "");
+        return identity === "mock-actions" ? Response.json({ login: "appsworld2027" }) :
+          Response.json({ login: "user-" + identity, id: Number(identity) });
+      }
       if (pathname.endsWith("/quality.yml/runs")) return Response.json({ workflow_runs: [] });
       assert.equal(pathname, "/repos/appsworld2027/parent-plus-ai-org/actions/workflows/quality.yml/dispatches");
       assert.equal(options.method, "POST");
-      assert.equal(options.headers.Authorization, "Bearer mock-token");
+      assert.equal(options.headers.Authorization, "Bearer mock-actions");
       dispatches.push(JSON.parse(options.body));
       return new Response(null, { status: 204 });
     },
@@ -27,34 +38,41 @@ test("hosted Studio authenticates roles and dispatches only the synthetic qualit
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
   t.after(() => new Promise(resolve => server.close(resolve)));
-  const origin = "http://127.0.0.1:" + server.address().port;
-  const http = (path, options) => fetch(origin + path, options);
-  const session = (key, requestOrigin = origin) => http("/api/session", {
-    method: "POST",
-    headers: { Origin: requestOrigin, "Content-Type": "application/json" },
-    body: JSON.stringify({ key }),
-  });
+  const base = "http://127.0.0.1:" + server.address().port;
+  const http = (path, options) => fetch(base + path, { redirect: "manual", ...options });
+  const signIn = async (id, validState = true) => {
+    const begin = await http("/auth/github");
+    assert.equal(begin.status, 302);
+    const redirect = new URL(begin.headers.get("location"));
+    assert.equal(redirect.origin, "https://github.com");
+    assert.equal(redirect.searchParams.get("code_challenge_method"), "S256");
+    const state = validState ? redirect.searchParams.get("state") : "invalid";
+    const stateCookie = begin.headers.getSetCookie()[0].split(";")[0];
+    return http(`/auth/github/callback?state=${state}&code=${id}`, { headers: { Cookie: stateCookie } });
+  };
   assert.equal((await http("/healthz")).status, 200);
-  assert.match(await (await http("/")).text(), /AI Org Studio/);
+  assert.match(await (await http("/")).text(), /Sign in with GitHub/);
   assert.equal((await http("/api/quality")).status, 401);
-  assert.equal((await session(tester, "https://another.example")).status, 403);
-  assert.equal((await session("invalid")).status, 401);
-  const testerSession = await session(tester);
-  assert.deepEqual(await testerSession.json(), { role: "tester" });
-  const testerCookie = testerSession.headers.get("set-cookie");
-  assert.match(testerCookie, /Secure; HttpOnly; SameSite=Strict/);
-  const testerHeaders = { Cookie: testerCookie.split(";")[0], Origin: origin };
-  const info = await (await http("/api/quality", { headers: testerHeaders })).json();
-  assert.equal(info.canRun, false);
-  assert.equal((await http("/api/quality", { method: "POST", headers: testerHeaders })).status, 403);
-  assert.equal((await http("/api/terminal", { headers: testerHeaders })).status, 404);
-  const founderSession = await session(founder);
-  const founderHeaders = { Cookie: founderSession.headers.get("set-cookie").split(";")[0] };
-  assert.equal((await http("/api/quality", { method: "POST", headers: founderHeaders })).status, 403);
-  founderHeaders.Origin = origin;
-  const launch = await http("/api/quality", { method: "POST", headers: founderHeaders });
-  assert.equal(launch.status, 202);
-  assert.deepEqual(await launch.json(), { previousRunId: null });
-  assert.equal((await http("/api/quality", { method: "POST", headers: founderHeaders })).status, 409);
+  assert.equal((await signIn(1, false)).headers.get("location"), "/?signin=invalid");
+  assert.equal((await signIn(3)).headers.get("location"), "/?signin=denied");
+  const headers = [];
+  for (const id of [1, 2]) {
+    const approval = await signIn(id);
+    assert.equal(approval.headers.get("location"), "/");
+    const session = approval.headers.getSetCookie()[1];
+    assert.match(session, /Secure; HttpOnly; SameSite=Lax/);
+    const auth = { Cookie: session.split(";")[0], Origin: origin };
+    const info = await (await http("/api/quality", { headers: auth })).json();
+    assert.equal(info.login, "user-" + id);
+    assert.equal(info.canRun, true);
+    assert.equal((await http("/api/terminal", { headers: auth })).status, 404);
+    headers.push(auth);
+  }
+  assert.equal((await http("/api/quality", { method: "POST", headers: { ...headers[0], Origin: "https://elsewhere.example" } })).status, 403);
+  assert.equal((await http("/api/quality", { method: "POST", headers: { Origin: origin } })).status, 401);
+  assert.equal((await http("/api/quality", { method: "POST", headers: headers[1] })).status, 202);
+  assert.equal((await http("/api/quality", { method: "POST", headers: headers[0] })).status, 409);
   assert.deepEqual(dispatches, [{ ref: "main", inputs: { offline_fcc_probe: "true" } }]);
+  const logout = await http("/api/logout", { method: "POST", headers: headers[1] });
+  assert.match(logout.headers.get("set-cookie"), /Max-Age=0/);
 });

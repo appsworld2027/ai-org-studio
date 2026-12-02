@@ -83,11 +83,10 @@ CI runs Node unit tests, shell syntax checks and Playwright browser journeys aga
 
 ## Hosted Studio testing on Render Free
 
-Use this separate test deployment to share the Studio quality view with founders and invited testers. Testers can check the AI Org workflow result and open its GitHub evidence. Founders can also request the synthetic offline quality workflow when a GitHub credential is configured. The hosted service exposes only the quality view and never calls a model provider.
+Approved GitHub accounts share the same permissions. Each can view the latest quality result and request the synthetic offline workflow once the dispatch credential is configured. The hosted service has no live model controls.
 
-1. Create a Blueprint in a Render workspace and select this repository and its `main` branch. The [Blueprint](render.yaml) selects the Free web service. It uses no disk or database.
-2. Generate separate random access keys for founders and testers with `openssl rand -hex 24`. Use the Render environment fields `STUDIO_FOUNDER_KEYS` and `STUDIO_TESTER_KEYS` and separate multiple keys with commas. Use a distinct tester key for each invite.
-3. For founder dispatch, add `STUDIO_ACTIONS_TOKEN` to the Render service environment using an `appsworld2027` fine-grained GitHub token scoped to `parent-plus-ai-org` with Actions read and write. Keep the token server-side. Without it, both roles can view public evidence.
-4. When the service is live, enter the founder key in the Studio sign-in form. Share tester links as `https://<render-host>/#invite=<tester-key>`. Each link grants access to its holder. Revoke one by removing its key from Render. The Free service may take about a minute to wake after inactivity.
-
-If the current workflow is already running, wait for it to finish before starting another. Check the linked GitHub run for the offline adapter probe result.
+1. Create a Render Blueprint from `main`. The [Blueprint](render.yaml) selects one Free web service.
+2. Register a GitHub OAuth app with the Studio URL as its homepage and `https://<render-host>/auth/github/callback` as its authorization callback. Set `STUDIO_GITHUB_CLIENT_ID` and `STUDIO_GITHUB_CLIENT_SECRET` on the Render service. Set `STUDIO_SESSION_SECRET` to a value generated with `openssl rand -hex 32`.
+3. Set `STUDIO_GITHUB_USER_IDS` to the comma-separated numeric IDs of approved GitHub accounts. Look up an ID with `gh api users/USERNAME --jq .id`. Without an override, only `appsworld2027` is approved. Removing an ID revokes its access when the configuration takes effect.
+4. To enable dispatch, set `STUDIO_ACTIONS_TOKEN` to an `appsworld2027` fine-grained GitHub token scoped to `parent-plus-ai-org` with Actions read and write. Store these secrets only in Render.
+5. Share the Studio URL. Each approved user selects **Sign in with GitHub**. The Free service may take about a minute to wake after inactivity.
