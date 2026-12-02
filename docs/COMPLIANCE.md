@@ -8,7 +8,7 @@
 - AI Org's repository, Founder Operating Charter, machine policy and protected workflows are the canonical execution authority.
 - Studio is an optional founder-facing control room. Its local model picker, local chat and local team preferences do not authorize or change unattended AI Org worker routes.
 - No Codex CLI/app/MCP/runner, ChatGPT Work, subscription-backed inference, paid API, paid fallback or automatic upgrade is permitted for this programme.
-- Legacy Claude/Codex adapters are disabled in normal Studio runtime. They are retained only as compatibility fixtures behind `NODE_ENV !== production` and `STUDIO_TEST_MODE=1`; E2E uses fake local executables only. Never set those flags to enable a real engine.
+- Legacy Claude/Codex adapters are disabled in normal Studio runtime. They are retained only for isolated fake E2E tests when `NODE_ENV=test`, `STUDIO_TEST_MODE=1` and `STUDIO_E2E_FAKE_ENGINES=1` are all present. Never set those flags to enable a real engine.
 - Canonical dispatch stays fail-closed until the AI Org policy has a current, independently verified provider-enforced zero-charge eligibility and adapter receipt, and the product repository is separately authorized.
 
 ## 2. Local helper and provider data
@@ -35,7 +35,7 @@ Garage sync must verify the exact configured GitHub repository identity and priv
 
 - A GitHub issue, label, free-text comment, local helper transcript or green simulated test is not proof of canonical execution.
 - QA and reviewer comments shown by the feedback panel are labelled as unverified reports unless a trusted receipt binds the independent actor, exact candidate SHA, contract and result.
-- A founder-test link is displayed only when a successful HTTPS Preview deployment is attached to the exact PR head. A pull-request page is not a product preview.
+- A founder-test link is displayed only when the latest successful HTTPS Preview deployment is attached to the exact PR head **and** an independent access-control receipt is present for that exact deployment. HTTPS and GitHub deployment success do not prove access protection. If protection is unknown, Studio hides the preview and does not substitute the production app.
 - Missing token or cost data is Unknown. The feedback-specific usage panel must not fabricate zero-token or zero-cost rows.
 - Task creation, worker start, tests, independent verification, merge, preview and release are separate lifecycle states.
 

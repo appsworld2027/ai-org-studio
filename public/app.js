@@ -574,7 +574,14 @@
   });
   function setApp(app) {
     const banner = $("#appBanner");
-    if (!app || app.kind === "none") { $("#appFrame").hidden = true; $("#appFrame").removeAttribute("src"); $("#appEmpty").hidden = false; banner.hidden = true; lastAppUrl = ""; if (tab === "app") $("#openTab").hidden = true; return; }
+    if (!app || app.kind === "none") { $("#appFrame").hidden = true; $("#appFrame").removeAttribute("src"); $("#appEmpty").hidden = false; $("#appEmpty").textContent = "No app or verified founder preview is available yet."; banner.hidden = true; lastAppUrl = ""; if (tab === "app") $("#openTab").hidden = true; return; }
+    if (app.kind === "preview_pending") {
+      $("#appFrame").hidden = true; $("#appFrame").removeAttribute("src"); $("#appEmpty").hidden = false;
+      $("#appEmpty").textContent = "A founder-test PR exists, but Studio cannot verify access protection for its exact preview. The production app is intentionally not substituted.";
+      banner.hidden = false; banner.className = "banner";
+      banner.replaceChildren(el("b", { text: app.label }), el("span", { text: "Founder testing remains blocked until access control is independently verified." }));
+      lastAppUrl = ""; if (tab === "app") $("#openTab").hidden = true; return;
+    }
     $("#appFrame").hidden = false; $("#appEmpty").hidden = true; banner.hidden = false;
     banner.className = "banner" + (app.kind === "preview" ? " preview" : "");
     banner.replaceChildren(el("b", { text: app.kind === "preview" ? app.label : "Live app" }),

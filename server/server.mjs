@@ -16,7 +16,7 @@ import { makeLedger, summarize } from "./usage.mjs";
 import { makeWorkerUsage } from "./worker-usage.mjs";
 import { makeFounderQuality } from "./founder-quality.mjs";
 import { makeQualificationReader } from "./role-qualification.mjs";
-import { feedbackInbox, feedbackDeliveries, feedbackDeliveryDetail, feedbackFixes, feedbackFixDetail, feedbackConflicts, feedbackUsage } from "./feedback.mjs";
+import { feedbackInbox, feedbackDeliveries, feedbackDeliveryDetail, feedbackFixes, feedbackFixDetail, feedbackConflicts, feedbackUsage, findPreviewUrl } from "./feedback.mjs";
 import { makeStore, expand, repoOf, validUrl, HOME } from "./store.mjs";
 import { PROVIDERS, publicProviders, sortModels } from "./providers.mjs";
 import { providerAllowed, modelAllowed, validProvider, validModel, planEnv, scrubPaidEnv, BLOCKED } from "./billing.mjs";
@@ -168,27 +168,21 @@ async function loadBoard(p) {
   for (const i of issues) if (i.pull_request && prBy[i.number]) Object.assign(i, { branch: prBy[i.number].head.ref, head: prBy[i.number].head });
   const backlog = backlogFile?.content ? parseBacklog(Buffer.from(backlogFile.content, "base64").toString("utf8")) : [];
   const previews = {};
-  const safePreviewUrl = (value) => {
-    try { const u = new URL(value); return u.protocol === "https:" && !!u.hostname && !u.username && !u.password; }
-    catch { return false; }
-  };
-  for (const i of issues.filter((x) => x.pull_request && x.labels.some((l) => l.name === "ai:founder-test") && x.head?.sha)) {
-    try {
-      for (const d of (await ghJson(`${R}/deployments?sha=${i.head.sha}&per_page=5`)) || []) {
-        if (d.sha !== i.head.sha || !/preview/i.test(String(d.environment || "")) || !Number.isSafeInteger(d.id)) continue;
-        const st = ((await ghJson(`${R}/deployments/${d.id}/statuses?per_page=5`)) || []).find((s) => s.state === "success" && safePreviewUrl(s.environment_url));
-        if (st) { previews[i.head.sha] = st.environment_url; break; }
-      }
-    } catch { /* no exact-candidate Preview evidence yet */ }
-  }
+  await Promise.all(issues.filter((x) => x.pull_request && x.labels.some((l) => l.name === "ai:founder-test") && x.head?.sha).map(async (item) => {
+    const url = await findPreviewUrl(p.repo, item, ghJson);
+    if (url) previews[item.head.sha] = url;
+  }));
+  // Deployment success proves an exact-candidate deployment, not Vercel access protection.
+  // No trusted protection receipt is currently wired into Studio, so founder-test links stay blocked.
+  const protectedPreviews = {};
   const wr = runs?.workflow_runs || [], agentRuns = wr.filter(isAgentEvidenceRun).slice(0, 8), jobs = {}, jobDetails = {};
   await Promise.all(agentRuns.map(async (r) => { try { jobDetails[r.id] = ((await ghJson(`${R}/actions/runs/${r.id}/jobs`))?.jobs || []); jobs[r.id] = jobDetails[r.id].flatMap((j) => j.steps || []); } catch { /* tool stays Unknown */ } }));
   const checks = {};
   await Promise.all(issues.filter((i) => i.pull_request && i.head?.sha && i.labels.some((l) => String(l.name).startsWith("ai:"))).slice(0, 8).map(async (i) => { try { checks[i.head.sha] = ((await ghJson(`${R}/commits/${i.head.sha}/check-runs?per_page=30`))?.check_runs || []).map((c) => ({ name: c.name, status: c.status, conclusion: c.conclusion })); } catch { /* tests stay unknown */ } }));
-  const b = buildBoard({ backlog, issues, runs: wr, previews, jobs, checks });
+  const b = buildBoard({ backlog, issues, runs: wr, previews, protectedPreviews, jobs, checks });
   b.roster = rosterFrom({ rows: b.rows, working: b.working, comments: comments || [] });
   b.workflowEvidence = workflowEvidenceFrom(wr, jobDetails);
-  return { ...b, aiOrg: issues.some((i) => i.labels.some((l) => String(l.name).startsWith("ai:"))) || backlog.length > 0, feed: feedFrom(comments), app: appTarget({ productionUrl: p.productionUrl, demo: b.demo }), updatedAt: new Date().toISOString() };
+  return { ...b, aiOrg: issues.some((i) => i.labels.some((l) => String(l.name).startsWith("ai:"))) || backlog.length > 0, feed: feedFrom(comments), app: appTarget({ productionUrl: p.productionUrl, demo: b.demo, previewPending: b.previewPending > 0 }), updatedAt: new Date().toISOString() };
 }
 async function board(p) {
   const c = boards.get(p.id) || { at: 0, data: null, error: null, pending: null }; boards.set(p.id, c);

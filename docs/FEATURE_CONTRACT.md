@@ -34,7 +34,7 @@ The North Star is a working, independently verified product delivered by AI Org 
 | S03 | Journey tracker | Partial | GitHub-derived feature stages exist. Never infer execution from assignment or labels alone. |
 | S04 | Strategy workspace | Not implemented | Strategy and material product decisions remain in the ChatGPT founder conversation. |
 | S05 | Decision inbox | Partial / dispatch held | Local Founder Inbox exists. Canonical submission remains fail-closed until worker eligibility and product authorization are verified. |
-| S06 | Test and preview | Partial | App/prototype frames exist. Only a successful Preview deployment URL bound to the exact candidate is a test preview; a PR page is not a preview. |
+| S06 | Test and preview | Partial / blocked on protection evidence | App/prototype frames exist. A founder-test preview requires the latest successful Preview deployment bound to the exact candidate **and** an independently verified access-control receipt. HTTPS or a PR URL alone is insufficient; production must not be substituted while a founder-test PR is pending. |
 | S07 | Founder feedback | Blocked | Delivery display exists. Feedback writes/correction dispatch remain paused until Studio can create and observe a canonical correction task. |
 | S08 | Roles and delivery lanes | Partial | Roster and lane metadata exist. Real role execution and concurrent lane coordination must be evidenced by canonical receipts. |
 | S09 | Quality evidence | Partial | Workflow runs are visible. Text comments are reports, not independent exact-candidate QA or review receipts. |
@@ -73,7 +73,7 @@ Missing, stale or mismatched receipts mean blocked/incomplete, never success.
 - Agent execution: actual task/role/attempt receipts; no simulated or local-helper result counted as canonical work.
 - Quality: locked acceptance, independent QA, independent review, exact SHA and no critical/high open defect.
 - Integration: merge into the recorded immediate parent; verify remote content and post-merge checks.
-- Preview: successful HTTPS Preview deployment for the exact candidate; verify access and smoke.
+- Preview: successful latest HTTPS Preview deployment for the exact candidate, independently verified access protection, and founder smoke checks. If protection is unknown, keep the preview pending and never substitute production.
 - Continuity: interruption/restart recovery without lost decisions or duplicate side effects.
 - Founder experience: feedback is either successfully handed to the canonical control plane or clearly marked unavailable; never imply that a comment started a fix.
 - Shared founders: decisions carry verified actor identity and scope; no shared-account identity inference.

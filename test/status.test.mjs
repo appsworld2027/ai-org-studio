@@ -76,22 +76,25 @@ test("buildBoard: a running agent run is attributed to the item it works on", ()
 });
 test("buildBoard: Demo Pack preview is picked up from a founder-test PR", () => {
   const b = buildBoard({ backlog: parseBacklog(BACKLOG), issues: [issue(50, "Contract: Overdue fees", ["ai:delivery", "ai:founder-test"], { pull_request: {}, branch: "ai/contract-needs-you-fees-overdue", head: { sha: "abc" } })],
-    previews: { abc: "https://pp-git-x.vercel.app" } });
+    previews: { abc: "https://pp-git-x.vercel.app" }, protectedPreviews: { abc: true } });
   assert.deepEqual(b.demo, { feature: "Overdue fees in Needs you", url: "https://pp-git-x.vercel.app", number: 50 });
   assert.equal(b.rows.find((r) => r.slug === "needs-you-fees-overdue").kind, "founder_test");
   assert.deepEqual(appTarget({ productionUrl: "https://prod", demo: b.demo }), { kind: "preview", url: "https://pp-git-x.vercel.app", label: "Preview: Overdue fees in Needs you" });
 });
-test("founder-test label without an exact-SHA preview remains pending", () => {
+test("founder-test label without an exact-SHA preview and protection receipt remains pending", () => {
   const b = buildBoard({ issues: [issue(51, "Feature [feature]", ["ai:founder-test"], { pull_request: {}, branch: "feature-branch", head: { sha: "abc" } })],
     previews: { "feature-branch": "https://stale.vercel.app" } });
   assert.equal(b.demo, null);
   assert.equal(b.previewPending, 1);
   assert.equal(b.rows[0].kind, "preview_pending");
+  assert.equal(b.rows[0].deploy, null, "unprotected founder-test URL must not be exposed as the test deployment");
+  assert.equal(appTarget({ productionUrl: "https://prod", previewPending: true }).kind, "preview_pending", "production must not be substituted for an unverified founder preview");
 });
 
-test("appTarget: production when no demo, none when no Vercel (prototype only)", () => {
+test("appTarget: production when no founder preview is pending, none when no Vercel (prototype only)", () => {
   assert.equal(appTarget({ productionUrl: "https://prod" }).kind, "production");
   assert.equal(appTarget({}).kind, "none");
+  assert.equal(appTarget({ productionUrl: "https://prod", previewPending: true }).url, "");
 });
 test("feedFrom: agent and founder lines in plain words; Vercel bot noise dropped", () => {
   const f = feedFrom(fx("comments.json"));

@@ -39,3 +39,27 @@
 **Rationale:** Founder attention should not be consumed by routine task management, but removing approval friction must not bypass protected integration or release gates.
 
 **Consequences:** Manifest wording is aligned to the Founder Operating Charter; merge to a designated parent is still required and independently verified.
+
+## 2026-12-02 — Founder-test previews require exact-candidate access-control proof
+
+**Decision:** A successful HTTPS Preview deployment is necessary but not sufficient for founder testing. Studio must also verify access protection for the exact candidate before showing the preview as founder-ready.
+
+**Rationale:** GitHub deployment status proves a deployment result, not who can access the URL. A public preview must not be mistaken for a founder-only test environment.
+
+**Consequences:** Studio selects only the newest Preview deployment and newest deployment status for the exact head SHA. A newer failure invalidates older success. Without an independently verified protection receipt, the preview remains pending and Studio does not fall back to production.
+
+## 2026-12-02 — Studio product backlog remains acceptance-evidence driven
+
+**Decision:** Add a canonical backlog covering S01–S16 from the Feature Contract. No item is checked complete based only on partial implementation.
+
+**Rationale:** The founder dashboard needs to expose the remaining product work without converting partial capabilities into false completion.
+
+**Consequences:** The backlog is read by Studio's existing board parser and remains open until each feature's acceptance evidence is verified.
+
+## 2026-12-02 — Automated branch inventory enforcement
+
+**Decision:** Enforce the three-remote-branch limit per AI tool and canonical tool branch naming through GitHub Actions. Count all remote refs, including merged branches.
+
+**Rationale:** Session-local branch discipline did not prevent cross-session branch accumulation.
+
+**Consequences:** Branch inventory is checked on PRs and main pushes. Branch retirement remains a separate, verified operation and is never automated merely to satisfy the count.

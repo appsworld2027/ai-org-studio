@@ -91,7 +91,7 @@ export function stageOf(labels = []) {
 
 // Builds the board: one row per backlog feature plus any loop item not on the backlog.
 // issues: GitHub issues+PRs (REST shape); runs: workflow runs; previews: { [exact PR head SHA]: verified URL }.
-export function buildBoard({ backlog = [], issues = [], runs = [], previews = {}, jobs = {}, checks = {}, now = Date.now() }) {
+export function buildBoard({ backlog = [], issues = [], runs = [], previews = {}, protectedPreviews = {}, jobs = {}, checks = {}, now = Date.now() }) {
   const rows = new Map();
   for (const b of backlog) rows.set(b.slug, { slug: b.slug, title: b.title, ref: b.ref, stage: "idea", who: b.done ? "Backlog marked done (unverified)" : "Queued", kind: b.done ? "reported_done" : "queued", items: [] });
   const loopItems = issues.filter((i) => (i.labels || []).some((l) => String(l.name || l).startsWith("ai:")));
@@ -126,26 +126,35 @@ export function buildBoard({ backlog = [], issues = [], runs = [], previews = {}
   }
   const qa = runs.find((r) => r.status !== "completed" && /QA lab/i.test(r.name || ""));
   if (qa) working.push({ who: "QA lab", what: "1,000 personas", minutes: Math.max(0, Math.round((now - Date.parse(qa.run_started_at || qa.created_at)) / 60000)), url: qa.html_url });
-  // Demo Pack preview: a founder-test PR whose branch has a preview URL.
+  const protectedPreviewUrl = (sha) => {
+    const url = previews[sha];
+    if (protectedPreviews[sha] !== true || typeof url !== "string") return null;
+    try {
+      const parsed = new URL(url);
+      return parsed.protocol === "https:" && !!parsed.hostname && !parsed.username && !parsed.password ? url : null;
+    } catch { return null; }
+  };
+  // A deployment URL alone is not founder-ready. Require a separate exact-SHA access-control receipt.
   let demo = null;
-  for (const row of rows.values()) for (const i of row.items) if (i.labels.includes("ai:founder-test") && i.isPR) {
-    const url = previews[i.commit];
-    if (url) demo = { feature: row.title, url, number: i.number };
+  for (const row of rows.values()) for (const item of row.items) if (item.labels.includes("ai:founder-test") && item.isPR) {
+    const url = protectedPreviewUrl(item.commit);
+    if (url) demo = { feature: row.title, url, number: item.number };
   }
-  // A founder-test label is not a preview. Require a successful exact-head Preview deployment.
   for (const row of rows.values()) {
     const testItems = row.items.filter((item) => item.labels.includes("ai:founder-test"));
-    const hasVerifiedPreview = testItems.some((item) => item.commit && previews[item.commit]);
-    if (testItems.length && !hasVerifiedPreview && row.kind === "founder_test") {
+    const hasProtectedPreview = testItems.some((item) => item.commit && protectedPreviewUrl(item.commit));
+    if (testItems.length && !hasProtectedPreview && row.kind === "founder_test") {
       Object.assign(row, { who: "Founder-test PR", kind: "preview_pending" });
     }
   }
-  // Tests and deployment per feature: check runs on its pull request, and its preview link.
+  // Tests and deployment per feature. Founder-test links stay hidden until access control is verified.
   for (const row of rows.values()) {
     const pr = row.items.find((i) => i.isPR && i.commit);
     const cs = pr ? checks[pr.commit] || [] : [];
     row.tests = pr && cs.length ? { total: cs.length, passed: cs.filter((c) => c.conclusion === "success").length, failed: cs.filter((c) => ["failure", "cancelled", "timed_out"].includes(c.conclusion)).length, running: cs.filter((c) => c.status !== "completed").length, url: pr.url } : null;
-    row.deploy = row.items.map((i) => previews[i.commit]).find(Boolean) || null;
+    row.deploy = row.items.map((item) => item.labels.includes("ai:founder-test")
+      ? protectedPreviewUrl(item.commit)
+      : previews[item.commit]).find(Boolean) || null;
   }
   const list = [...rows.values()];
   const waiting = list.filter((r) => r.kind === "founder");
@@ -191,8 +200,9 @@ export function feedFrom(comments = [], limit = 8) {
 }
 
 // Picks what the "Real app" tab should show.
-export function appTarget({ productionUrl = "", demo = null }) {
+export function appTarget({ productionUrl = "", demo = null, previewPending = false }) {
   if (demo?.url) return { kind: "preview", url: demo.url, label: `Preview: ${demo.feature}` };
+  if (previewPending) return { kind: "preview_pending", url: "", label: "Founder preview access verification pending" };
   if (productionUrl) return { kind: "production", url: productionUrl, label: "Production" };
   return { kind: "none", url: "", label: "No Vercel deployment yet" };
 }

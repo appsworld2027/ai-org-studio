@@ -23,17 +23,17 @@ test("review comments are reported, never promoted to independent approval", () 
   assert.equal(getReviewVerdict([], 42).verdict, "pending");
 });
 
-test("only a successful HTTPS Preview deployment is returned as a founder-test URL", async () => {
+test("only the latest successful HTTPS Preview status for the newest exact-head deployment is returned", async () => {
   const calls = [];
   const getJson = async (path) => {
     calls.push(path);
     if (path.includes("/deployments?")) return [
-      { id: 1, sha: "abc123", environment: "Production" },
-      { id: 2, sha: "abc123", environment: "Preview" }
+      { id: 1, sha: "abc123", environment: "Production", created_at: "2026-12-02T10:00:00Z" },
+      { id: 2, sha: "abc123", environment: "Preview", created_at: "2026-12-02T10:01:00Z" }
     ];
-    if (path.endsWith("/deployments/2/statuses?per_page=10")) return [
-      { state: "failure", environment_url: "https://failed.example" },
-      { state: "success", environment_url: "https://preview.example" }
+    if (path.endsWith("/deployments/2/statuses?per_page=20")) return [
+      { id: 11, state: "success", environment_url: "https://preview.example", created_at: "2026-12-02T10:02:00Z" },
+      { id: 10, state: "failure", environment_url: "https://failed.example", created_at: "2026-12-02T10:01:30Z" }
     ];
     throw new Error("Unexpected deployment lookup");
   };
@@ -42,17 +42,46 @@ test("only a successful HTTPS Preview deployment is returned as a founder-test U
   assert.equal(calls.length, 2, "production deployment must not be considered");
 });
 
-test("missing, unsuccessful or unsafe deployments never become preview links", async () => {
+test("a newer failed status never falls back to an older successful status", async () => {
+  const url = await findPreviewUrl("org/repo", { head: { sha: "abc123" } }, async (path) =>
+    path.includes("/deployments?") ? [{ id: 2, sha: "abc123", environment: "Preview", created_at: "2026-12-02T10:00:00Z" }] :
+      [{ id: 12, state: "failure", environment_url: "https://failed.example", created_at: "2026-12-02T10:02:00Z" },
+       { id: 11, state: "success", environment_url: "https://old-success.example", created_at: "2026-12-02T10:01:00Z" }]);
+  assert.equal(url, null);
+});
+
+test("a newer failed Preview deployment never falls back to an older successful deployment", async () => {
+  const queried = [];
+  const url = await findPreviewUrl("org/repo", { head: { sha: "abc123" } }, async (path) => {
+    queried.push(path);
+    if (path.includes("/deployments?")) return [
+      { id: 1, sha: "abc123", environment: "Preview", created_at: "2026-12-02T10:00:00Z" },
+      { id: 2, sha: "abc123", environment: "Preview", created_at: "2026-12-02T10:01:00Z" }
+    ];
+    if (path.endsWith("/deployments/2/statuses?per_page=20")) return [
+      { id: 22, state: "failure", environment_url: "https://failed.example", created_at: "2026-12-02T10:02:00Z" }
+    ];
+    throw new Error("An older deployment must not be consulted");
+  });
+  assert.equal(url, null);
+  assert.ok(!queried.some(path => path.includes("/deployments/1/statuses")));
+});
+
+test("missing, unsafe, unordered or wrong-SHA deployment evidence never becomes a preview link", async () => {
   const none = await findPreviewUrl("org/repo", { head: { sha: "abc123" } }, async () => []);
   assert.equal(none, null);
   const unsafe = await findPreviewUrl("org/repo", { head: { sha: "abc123" } }, async (path) =>
     path.includes("/deployments?") ? [{ id: 3, sha: "abc123", environment: "Preview" }] :
-      [{ state: "success", environment_url: "http://preview.example" }]);
+      [{ id: 31, state: "success", environment_url: "http://preview.example" }]);
   assert.equal(unsafe, null);
   const wrongSha = await findPreviewUrl("org/repo", { head: { sha: "abc123" } }, async (path) =>
     path.includes("/deployments?") ? [{ id: 4, sha: "different", environment: "Preview" }] :
-      [{ state: "success", environment_url: "https://preview.example" }]);
+      [{ id: 41, state: "success", environment_url: "https://preview.example" }]);
   assert.equal(wrongSha, null);
+  const unordered = await findPreviewUrl("org/repo", { head: { sha: "abc123" } }, async (path) =>
+    path.includes("/deployments?") ? [{ id: 5, sha: "abc123", environment: "Preview" }] :
+      [{ state: "success", environment_url: "https://preview.example" }, { state: "failure", environment_url: "https://failed.example" }]);
+  assert.equal(unordered, null);
   assert.equal(await findPreviewUrl("org/repo", {}, async () => []), null);
 });
 

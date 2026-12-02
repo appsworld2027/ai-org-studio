@@ -41,6 +41,21 @@ function parseFounderCommand(body = "") {
   return null;
 }
 
+function newestFirst(items) {
+  if (!Array.isArray(items) || !items.length) return null;
+  if (items.length === 1) return items;
+  const hasTimes = items.every(item => Number.isFinite(Date.parse(item?.created_at || "")));
+  const hasIds = items.every(item => Number.isSafeInteger(Number(item?.id)) && Number(item.id) > 0);
+  if (!hasTimes && !hasIds) return null;
+  return [...items].sort((a, b) => {
+    if (hasTimes) {
+      const byTime = Date.parse(b.created_at) - Date.parse(a.created_at);
+      if (byTime) return byTime;
+    }
+    return Number(b.id) - Number(a.id);
+  });
+}
+
 export async function findPreviewUrl(repo, pr, getJson = ghJson) {
   const sha = pr?.head?.sha;
   if (!sha) return null;
@@ -51,16 +66,23 @@ export async function findPreviewUrl(repo, pr, getJson = ghJson) {
     } catch { return false; }
   };
   try {
-    const deployments = await getJson(`repos/${repo}/deployments?sha=${encodeURIComponent(sha)}&per_page=10`);
-    for (const deployment of Array.isArray(deployments) ? deployments.slice(0, 10) : []) {
-      if (!/preview/i.test(String(deployment.environment || "")) || deployment.sha !== sha || !Number.isSafeInteger(deployment.id)) continue;
-      const statuses = await getJson(`repos/${repo}/deployments/${deployment.id}/statuses?per_page=10`);
-      const success = (Array.isArray(statuses) ? statuses : []).find(status =>
-        status.state === "success" && safeHttps(status.environment_url)
-      );
-      if (success) return success.environment_url;
-    }
-  } catch { /* absence or inaccessible deployment evidence means no verified preview */ }
+    const deployments = await getJson(`repos/${repo}/deployments?sha=${encodeURIComponent(sha)}&per_page=20`);
+    const candidates = (Array.isArray(deployments) ? deployments : []).filter(deployment =>
+      /preview/i.test(String(deployment.environment || "")) &&
+      deployment.sha === sha &&
+      Number.isSafeInteger(deployment.id)
+    );
+    const latestDeployments = newestFirst(candidates);
+    if (!latestDeployments?.length) return null;
+    // Only the newest Preview deployment for this exact candidate is authoritative.
+    // A failed newer deployment must not fall back to an older successful URL.
+    const deployment = latestDeployments[0];
+    const statuses = await getJson(`repos/${repo}/deployments/${deployment.id}/statuses?per_page=20`);
+    const latestStatuses = newestFirst(statuses);
+    if (!latestStatuses?.length) return null;
+    const latest = latestStatuses[0];
+    return latest.state === "success" && safeHttps(latest.environment_url) ? latest.environment_url : null;
+  } catch { /* absence, stale evidence or inaccessible deployment means no verified preview */ }
   return null;
 }
 
