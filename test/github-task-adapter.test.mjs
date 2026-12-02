@@ -284,3 +284,112 @@ test("findTask recovers an existing issue from the exact requested repository",a
   const forged=createGithubTaskAdapter({allowedRepositories:[PARENT_REPO],run:async()=>[[{...issue,html_url:"https://github.com/other/repo/issues/44"}]]});
   await assert.rejects(forged.findTask(req),/exact repository/);
 });
+
+
+function mayaConversationFixture({ login = "appsworld2027", stage = "ai:founder-decision", ready = true } = {}) {
+  const calls = [];
+  const issue = {
+    number: 44,
+    title: "Improve registration",
+    state: "open",
+    html_url: url,
+    labels: [{ name: stage }]
+  };
+  const comments = ready
+    ? [{ id: 8, body: "<!-- ai-org:contract-ready registration -->\\nMaya's feature contract", user: { login: "github-actions[bot]", type: "Bot" }, created_at: "2026-12-02T10:00:00Z", html_url: url + "#issuecomment-8" }]
+    : [{ id: 8, body: "Maya is still exploring.", user: { login: "github-actions[bot]", type: "Bot" }, created_at: "2026-12-02T10:00:00Z", html_url: url + "#issuecomment-8" }];
+  const run = async args => {
+    calls.push(args);
+    if (args[0] === "api" && args[1] === "user") return { login, id: 352282836 };
+    if (args[0] === "api" && args[1] === `repos/${PARENT_REPO}/issues/44`) return issue;
+    if (args[0] === "api" && args[1] === `repos/${PARENT_REPO}/issues/44/comments?per_page=100`) return comments;
+    if (args[0] === "api" && args[1] === "--method" && args[2] === "POST") {
+      const body = args.find(value => typeof value === "string" && value.startsWith("body="))?.slice(5) || "";
+      return {
+        id: 99,
+        body,
+        html_url: url + "#issuecomment-99",
+        created_at: "2026-12-02T10:01:00Z",
+        user: { login, type: "User" }
+      };
+    }
+    throw new Error("Unexpected conversation GitHub call: " + args.join(" "));
+  };
+  return { calls, run };
+}
+
+test("Maya conversation is approval-ready only with the founder-decision label and contract marker", async () => {
+  const fixture = mayaConversationFixture();
+  const adapter = createGithubTaskAdapter({
+    allowedRepositories: [PARENT_REPO],
+    allowedFounderLogins: ["appsworld2027"],
+    run: fixture.run
+  });
+  const conversation = await adapter.getIssueConversation({ repository: PARENT_REPO, issueNumber: 44 });
+  assert.equal(conversation.stage, "ai:founder-decision");
+  assert.equal(conversation.approvalReady, true);
+  assert.equal(conversation.canReply, true);
+  assert.equal(conversation.actorLogin, "appsworld2027");
+  assert.equal(conversation.comments[0].author, "github-actions[bot]");
+});
+
+test("Maya conversation remains read-only before the contract-ready founder decision", async () => {
+  const fixture = mayaConversationFixture({ stage: "ai:discovery", ready: false });
+  const adapter = createGithubTaskAdapter({
+    allowedRepositories: [PARENT_REPO],
+    allowedFounderLogins: ["appsworld2027"],
+    run: fixture.run
+  });
+  const conversation = await adapter.getIssueConversation({ repository: PARENT_REPO, issueNumber: 44 });
+  assert.equal(conversation.approvalReady, false);
+  assert.equal(conversation.canReply, false);
+  assert.match(conversation.replyDisabledReason, /has not prepared/i);
+});
+
+test("Maya replies are posted only as an approved founder and returned with verified issue identity", async () => {
+  const fixture = mayaConversationFixture();
+  const adapter = createGithubTaskAdapter({
+    allowedRepositories: [PARENT_REPO],
+    allowedFounderLogins: ["appsworld2027"],
+    run: fixture.run
+  });
+  const comment = await adapter.addIssueComment({
+    repository: PARENT_REPO,
+    issueNumber: 44,
+    body: "/changes Please clarify the parent onboarding journey."
+  });
+  assert.equal(comment.id, 99);
+  assert.equal(comment.author, "appsworld2027");
+  assert.equal(comment.body, "/changes Please clarify the parent onboarding journey.");
+  assert.ok(fixture.calls.some(args => args[1] === "--method" && args[2] === "POST"));
+});
+
+test("Maya conversation rejects writes from a non-founder GitHub identity", async () => {
+  const fixture = mayaConversationFixture({ login: "unapproved-bot" });
+  const adapter = createGithubTaskAdapter({
+    allowedRepositories: [PARENT_REPO],
+    allowedFounderLogins: ["appsworld2027"],
+    run: fixture.run
+  });
+  await assert.rejects(adapter.addIssueComment({
+    repository: PARENT_REPO,
+    issueNumber: 44,
+    body: "/approve"
+  }), /not an approved founder/i);
+  assert.equal(fixture.calls.some(args => args[1] === "--method" && args[2] === "POST"), false);
+});
+
+test("Maya conversation rejects approval before the contract-ready gate", async () => {
+  const fixture = mayaConversationFixture({ stage: "ai:discovery", ready: false });
+  const adapter = createGithubTaskAdapter({
+    allowedRepositories: [PARENT_REPO],
+    allowedFounderLogins: ["appsworld2027"],
+    run: fixture.run
+  });
+  await assert.rejects(adapter.addIssueComment({
+    repository: PARENT_REPO,
+    issueNumber: 44,
+    body: "/approve"
+  }), /not an approved founder|not waiting/i);
+  assert.equal(fixture.calls.some(args => args[1] === "--method" && args[2] === "POST"), false);
+});
