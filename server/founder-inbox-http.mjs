@@ -84,7 +84,11 @@ export async function handleFounderInbox(req, res, inbox, options = {}) {
       if (typeof options.getConversation !== "function" || typeof options.reply !== "function") {
         return respond(503, { error: "Maya conversation replies are not connected in this Studio build." });
       }
-      const conversation = await options.getConversation(conversationTask);
+      let conversation;
+      try { conversation = await options.getConversation(conversationTask); }
+      catch (error) {
+        return respond(502, { error: "Unable to verify Maya conversation state.", message: String(error.message || "GitHub lookup failed").slice(0, 300) });
+      }
       if (!conversation.approvalReady || !conversation.canReply) {
         return respond(423, {
           error: "Maya is not waiting for a founder decision yet.",
@@ -103,21 +107,28 @@ export async function handleFounderInbox(req, res, inbox, options = {}) {
         body = "/changes " + message;
       }
 
-      const comment = await options.reply(conversationTask, body);
+      let comment;
+      try { comment = await options.reply(conversationTask, body); }
+      catch (error) {
+        return respond(502, { error: "Unable to send the message to Maya.", message: String(error.message || "GitHub comment failed").slice(0, 300) });
+      }
       let updatedTask = conversationTask;
+      let receiptWarning = "";
       if (input.action === "approve") {
-        updatedTask = inbox.update(conversationTask.requestId, {
-          status: "approved",
-          workerDispatchStatus: "founder-approved-awaiting-worker",
-          executionVerified: false,
-          dispatchError: ""
-        });
+        try {
+          updatedTask = inbox.update(conversationTask.requestId, {
+            status: "approved",
+            workerDispatchStatus: "founder-approved-awaiting-worker",
+            executionVerified: false,
+            dispatchError: ""
+          });
+        } catch { receiptWarning = " The GitHub approval comment was posted, but the local inbox receipt could not be updated; refresh before taking further action."; }
       }
       return respond(201, {
         task: updatedTask,
         comment,
         message: input.action === "approve"
-          ? "Your approval was posted to Maya. AI Org worker execution is not yet verified."
+          ? "Your approval was posted to Maya. AI Org worker execution is not yet verified." + receiptWarning
           : "Your requested changes were sent to Maya."
       });
     }
