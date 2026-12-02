@@ -38,14 +38,20 @@ import { startCodex } from "./engines/codex.mjs";
 import { UPLOAD_DIR, UPLOAD_MAX, safeUploadName, readRaw, ensureIgnored, pruneUploads } from "./uploads.mjs";
 import { publicUrl, platform } from "./platform.mjs";
 import { ENGINE_MODELS, plan as teamPlanFor, parseAgent, canonicalWorkerModelAvailability } from "./team.mjs";
+import { evaluateWorkerPolicy } from "./execution-policy.mjs";
+import { STUDIO_CAPABILITY_PACKS } from "./execution-broker.mjs";
 import { readWorkerPolicy, workerPolicyNote } from "./worker-policy.mjs";
 import { makeHostedTest } from "./hosted-test.mjs";
 import { makeHostedSignIn } from "./hosted-signin.mjs";
 import { legacyEnginesEnabled } from "./legacy-engine-policy.mjs";
+import { evaluateQualityEvidence } from "./quality-evidence.mjs";
+import { makeNotificationCenter } from "./notifications.mjs";
+import { projectReleaseHealth, evaluateDeliveryLanes } from "./release-health.mjs";
 
 scrubPaidEnv();
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const store = makeStore();
+const notificationCenter = makeNotificationCenter({ store });
 let localFounderPilot;
 function founderPilotInstance() {
   // The legacy synthetic NVIDIA pilot is diagnostic-only. It cannot run while canonical GitHub dispatch is active.
@@ -282,7 +288,14 @@ async function teamPlan(p) {
   try { agents = await teamAgents(p); } catch (e) { error = `Could not read the AI Org team: ${e.message}`; }
   const workerPolicy = await readWorkerPolicy({ ghJson, readManifest: () => readFileSync(join(p.dir, ".ai-org/manifest.json"), "utf8") });
   const availability = canonicalWorkerModelAvailability(workerPolicy, localGroqKeyConfigured);
-  const rows = teamPlanFor({ agents, available: availability.available, overrides: saved.overrides || {} });
+  const dynamicModels = Array.isArray(saved.dynamicModels) ? saved.dynamicModels : [];
+  const rows = teamPlanFor({
+    agents,
+    available: availability.available,
+    overrides: saved.overrides || {},
+    dynamicModels,
+    preferredEngine: saved.preferredEngine || ""
+  });
   if (agents.length) { try { garage.publishTeam(p, { rows }); } catch (e) { log(`team export: ${e.message}`); } }
   return {
     models: ENGINE_MODELS.map((m) => ({
@@ -292,8 +305,29 @@ async function teamPlan(p) {
       eligibility: availability.status
     })),
     rows, error, workerPolicy,
+    preferredEngine: saved.preferredEngine || "",
     note: workerPolicyNote(workerPolicy) + " Local key presence is displayed separately and never establishes provider-enforced zero-charge billing, model identity, adapter qualification or worker dispatch eligibility; Founder Inbox dispatch remains disabled."
   };
+}
+function workerPolicyFor(p, requestedEngine = "free") {
+  let manifest = null;
+  try { manifest = JSON.parse(readFileSync(join(p.dir, ".ai-org/manifest.json"), "utf8")); } catch { /* fallback default */ }
+  const has = (bin) => { try { return !!execFileSyncSafe("bash", ["-lc", `command -v ${bin}`]); } catch { return false; } };
+  const hasFree = !!(store.keys.get("nvidia")?.key || store.keys.get("groq")?.key || store.keys.get("openrouter")?.key || store.keys.get("gemini")?.key);
+  const availableEngines = {
+    free: hasFree,
+    claude: has("claude"),
+    codex: has("codex"),
+    gemini: !!store.keys.get("gemini")?.key,
+    ollama: true,
+  };
+  return evaluateWorkerPolicy({
+    manifest: manifest || { executionPolicy: { enabled: true, allowedEngines: ["free", "claude", "codex"], allowPaidFallback: false } },
+    requestedEngine,
+    availableEngines,
+    workerReady: true,
+    isolatedBrokerReady: true,
+  });
 }
 // ---------- "Other models" chat (Studio-drawn) ----------
 const providerConf = (id) => {
@@ -529,6 +563,9 @@ if (req.method === "GET") {
       const allowedProducts = products().filter((p) => allowedRepositorySet.has(String(p.repo || "").toLowerCase()));
       const github = createGithubTaskAdapter({
         allowedRepositories,
+        allowedFounderLogins: (studioManifest?.governance?.founders || [])
+          .map(founder => typeof founder === "string" ? founder : founder?.login)
+          .filter(Boolean),
         claimDir: join(store.dir, "dispatch-claims"),
         run: async (args) => JSON.parse(await gh(args))
       });
@@ -544,25 +581,43 @@ if (req.method === "GET") {
       };
       const canDispatch = async () => {
         const verified = [];
-        let reason = "No allowlisted product repository is registered.";
+        const blockers = [];
+        if (!allowedProducts.length) blockers.push("No allowlisted product repository is registered.");
         for (const product of allowedProducts) {
-          const worker = await workerAvailability(product);
+          let worker = { eligible: false, reason: "Authoritative worker policy could not be verified." };
+          let repositoryInfo = null;
+          try { worker = await workerAvailability(product); }
+          catch (error) { worker.reason = "Worker policy lookup failed: " + String(error.message || error).slice(0, 180); }
+          try { repositoryInfo = await github.getRepository({ repository: product.repo }); }
+          catch { blockers.push(product.name + ": could not verify repository privacy for " + product.repo + "."); }
+
           if (!worker.eligible) {
-            reason = product.name + ": " + (worker.reason || "provider-enforced zero-charge eligibility is unverified; dispatch is paused.");
-            continue;
+            blockers.push(product.name + ": " + (worker.reason || "provider-enforced zero-charge worker eligibility is unverified; dispatch is paused."));
           }
-          try {
-            const info = await github.getRepository({ repository: product.repo });
-            if (info.private === true) verified.push({ id: product.id, name: product.name, repo: product.repo });
-            else reason = product.name + " repository is public. Make it private before sending founder tasks";
-          } catch {
-            reason = "Could not verify privacy for " + product.repo + "; founder task dispatch is paused";
+          if (repositoryInfo && repositoryInfo.private !== true) {
+            blockers.push(product.name + ": repository is public; current external product-caller policy requires a private repository.");
+          }
+          if (worker.eligible && repositoryInfo?.private === true) {
+            verified.push({ id: product.id, name: product.name, repo: product.repo });
           }
         }
-        return { enabled: verified.length > 0, products: verified, reason: verified.length ? "" : reason };
+        return {
+          enabled: verified.length > 0,
+          products: verified,
+          reason: verified.length ? "" : blockers.join(" ")
+        };
       };
       return await handleFounderInbox(req, res, founderInbox, {
         observeTasks: observeRuntime,
+        getConversation: (task) => github.getIssueConversation({
+          repository: task.repository,
+          issueNumber: task.githubIssueNumber
+        }),
+        reply: (task, body) => github.addIssueComment({
+          repository: task.repository,
+          issueNumber: task.githubIssueNumber,
+          body
+        }),
         products: allowedProducts.map((p) => ({ id: p.id, name: p.name, repo: p.repo })),
         canDispatch,
         resolveProduct: (id) => {
@@ -671,14 +726,96 @@ if (req.method === "GET") {
       const { entries, ...workers } = await workerUsage(p);
       return json(res, 200, { days, workers, ...summarize([...ledger.entries(p.id), ...entries], { since: Date.now() - days * 864e5 }) });
     }
+    if (path === "/api/capability-packs" && req.method === "GET") {
+      return json(res, 200, { packs: STUDIO_CAPABILITY_PACKS });
+    }
+    if ((m = path.match(/^\/api\/products\/([a-z0-9-]+)\/worker-policy$/)) && req.method === "GET") {
+      const p = store.products.get(m[1]); if (!p) return json(res, 404, { error: "No such product" });
+      const engine = url.searchParams.get("engine") || "free";
+      return json(res, 200, workerPolicyFor(p, engine));
+    }
     if (path === "/api/role-qualification" && req.method === "GET") return json(res, 200, await qualificationReader());
+    if ((m = path.match(/^\/api\/products\/([a-z0-9-]+)\/quality-evidence$/))) {
+      const p = store.products.get(m[1]); if (!p) return json(res, 404, { error: "No such product" });
+      if (req.method === "GET") {
+        const saved = store.readJson("quality-evidence.json", {})[p.id] || null;
+        return json(res, 200, saved || { productId: p.id, trustLabel: "unknown", verified: false, gates: {}, reportedComments: [], missingEvidence: ["candidateSha"] });
+      }
+      if (req.method === "POST") {
+        const b = await readBody(req, 65536);
+        const evaluation = evaluateQualityEvidence({
+          candidateSha: b.candidateSha,
+          executionReceipt: b.executionReceipt,
+          qaReceipt: b.qaReceipt,
+          reviewReceipt: b.reviewReceipt,
+          ciChecks: b.ciChecks,
+          comments: b.comments,
+        });
+        const all = store.readJson("quality-evidence.json", {});
+        all[p.id] = { productId: p.id, ...evaluation, evaluatedAt: new Date().toISOString() };
+        store.writeJson("quality-evidence.json", all);
+        notificationCenter.ingestQualityEvaluation({ productId: p.id, evaluation });
+        return json(res, 200, all[p.id]);
+      }
+    }
+    if ((m = path.match(/^\/api\/products\/([a-z0-9-]+)\/notifications$/)) && req.method === "GET") {
+      const p = store.products.get(m[1]); if (!p) return json(res, 404, { error: "No such product" });
+      const includeAcknowledged = url.searchParams.get("all") === "true";
+      return json(res, 200, notificationCenter.list({ productId: p.id, includeAcknowledged }));
+    }
+    if ((m = path.match(/^\/api\/products\/([a-z0-9-]+)\/notifications\/([a-z0-9_-]+)\/ack$/)) && req.method === "POST") {
+      const p = store.products.get(m[1]); if (!p) return json(res, 404, { error: "No such product" });
+      const b = await readBody(req, 2048);
+      const actor = typeof b.actor === "string" && b.actor.trim() ? b.actor.trim().slice(0, 60) : "founder";
+      const updated = notificationCenter.acknowledge({ productId: p.id, id: m[2], actor });
+      if (!updated) return json(res, 404, { error: "Notification not found" });
+      return json(res, 200, { ok: true, notification: updated });
+    }
+    if ((m = path.match(/^\/api\/products\/([a-z0-9-]+)\/release-health$/))) {
+      const p = store.products.get(m[1]); if (!p) return json(res, 404, { error: "No such product" });
+      if (req.method === "GET") {
+        const saved = store.readJson("release-health.json", {})[p.id] || null;
+        return json(res, 200, saved || { productId: p.id, trustLabel: "unknown", healthy: false, rollbackReady: false, flags: [], history: [] });
+      }
+      if (req.method === "POST") {
+        const b = await readBody(req, 65536);
+        const projected = projectReleaseHealth(b);
+        const all = store.readJson("release-health.json", {});
+        all[p.id] = { productId: p.id, ...projected, updatedAt: new Date().toISOString() };
+        store.writeJson("release-health.json", all);
+        return json(res, 200, all[p.id]);
+      }
+    }
+    if ((m = path.match(/^\/api\/products\/([a-z0-9-]+)\/lanes$/))) {
+      const p = store.products.get(m[1]); if (!p) return json(res, 404, { error: "No such product" });
+      if (req.method === "GET") {
+        const saved = store.readJson("lanes.json", {})[p.id] || null;
+        return json(res, 200, saved || { productId: p.id, ok: true, trustLabel: "unknown", conflicts: [], lanes: [], activeAttempts: [] });
+      }
+      if (req.method === "POST") {
+        const b = await readBody(req, 65536);
+        const evaluated = evaluateDeliveryLanes(b);
+        const all = store.readJson("lanes.json", {});
+        all[p.id] = { productId: p.id, ...evaluated, updatedAt: new Date().toISOString() };
+        store.writeJson("lanes.json", all);
+        return json(res, 200, all[p.id]);
+      }
+    }
     if ((m = path.match(/^\/api\/products\/([a-z0-9-]+)\/team$/))) {
       const p = store.products.get(m[1]); if (!p) return json(res, 404, { error: "No such product" });
       if (req.method === "GET") return json(res, 200, await teamPlan(p));
       if (req.method === "PUT") {
         const b = await readBody(req, 16384), ov = {};
-        for (const [slug, v] of Object.entries(b.overrides || {})) if (/^[a-z0-9-]{1,40}$/.test(slug) && (v === "" || ENGINE_MODELS.some((x) => x.id === v))) { if (v) ov[slug] = v; }
-        const all = store.readJson("team.json", {}); all[p.id] = { overrides: ov, availability: b.availability && typeof b.availability === "object" ? Object.fromEntries(Object.entries(b.availability).filter(([k]) => ENGINE_MODELS.some((x) => x.id === k)).map(([k, v]) => [k, !!v])) : all[p.id]?.availability };
+        const validModelId = (v) => ENGINE_MODELS.some((x) => x.id === v) || /^[a-z0-9_-]+:[A-Za-z0-9._:/+-]{1,120}$/.test(v);
+        for (const [slug, v] of Object.entries(b.overrides || {})) if (/^[a-z0-9-]{1,40}$/.test(slug) && (v === "" || validModelId(v))) { if (v) ov[slug] = v; }
+        const all = store.readJson("team.json", {});
+        const preferredEngine = typeof b.preferredEngine === "string" && ["", "free", "claude", "codex", "gemini", "ollama"].includes(b.preferredEngine) ? b.preferredEngine : (all[p.id]?.preferredEngine || "");
+        all[p.id] = {
+          overrides: ov,
+          preferredEngine,
+          dynamicModels: Array.isArray(b.dynamicModels) ? b.dynamicModels.slice(0, 50) : (all[p.id]?.dynamicModels || []),
+          availability: b.availability && typeof b.availability === "object" ? Object.fromEntries(Object.entries(b.availability).filter(([k]) => validModelId(k)).map(([k, v]) => [k, !!v])) : all[p.id]?.availability,
+        };
         store.writeJson("team.json", all); return json(res, 200, await teamPlan(p));
       }
     }
