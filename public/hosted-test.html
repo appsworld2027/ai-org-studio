@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>AI Org Studio · Web test</title>
+  <link rel="stylesheet" href="/hosted-test.css">
+  <script src="/hosted-test.js" defer></script>
+</head>
+<body>
+<main>
+  <header><p>AI Org Studio</p><h1>Web test</h1></header>
+  <p id="status" role="status">Checking test access…</p>
+  <form id="access" hidden>
+    <label for="key">Founder or tester access key</label>
+    <input id="key" type="password" required autocomplete="off">
+    <button>Open Studio test</button>
+  </form>
+  <section id="quality" hidden aria-labelledby="quality-title">
+    <h2>Offline AI Org checks</h2>
+    <p id="run"></p>
+    <ul id="checks"></ul>
+    <a id="evidence" hidden>Open GitHub run evidence</a>
+    <div class="actions">
+      <button id="refresh" type="button">Refresh results</button>
+      <button id="start" type="button" hidden>Run offline quality test</button>
+    </div>
+  </section>
+</main>
+</body>
+</html>

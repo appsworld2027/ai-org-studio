@@ -80,3 +80,14 @@ CI runs Node unit tests, shell syntax checks and Playwright browser journeys aga
 - Exact-candidate receipts are required for QA, review, integration and founder preview.
 - Zero Unmerged Branch Policy applies: merge into the recorded immediate parent and verify the remote parent.
 - Broad security remediation remains tracked debt; immediate privacy, eligibility, access and release gates remain mandatory.
+
+## Hosted Studio testing on Render Free
+
+Use this separate test deployment to share the Studio quality view with founders and invited testers. Testers can check the AI Org workflow result and open its GitHub evidence. Founders can also request the synthetic offline quality workflow when a GitHub credential is configured. The hosted service exposes only the quality view and never calls a model provider.
+
+1. Create a Blueprint in a Render workspace and select this repository and its `main` branch. The [Blueprint](render.yaml) selects the Free web service. It uses no disk or database.
+2. Generate separate random access keys for founders and testers with `openssl rand -hex 24`. Use the Render environment fields `STUDIO_FOUNDER_KEYS` and `STUDIO_TESTER_KEYS` and separate multiple keys with commas. Use a distinct tester key for each invite.
+3. For founder dispatch, add `STUDIO_ACTIONS_TOKEN` to the Render service environment using an `appsworld2027` fine-grained GitHub token scoped to `parent-plus-ai-org` with Actions read and write. Keep the token server-side. Without it, both roles can view public evidence.
+4. When the service is live, enter the founder key in the Studio sign-in form. Share tester links as `https://<render-host>/#invite=<tester-key>`. Each link grants access to its holder. Revoke one by removing its key from Render. The Free service may take about a minute to wake after inactivity.
+
+If the current workflow is already running, wait for it to finish before starting another. Check the linked GitHub run for the offline adapter probe result.
