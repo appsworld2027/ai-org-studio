@@ -101,7 +101,8 @@ export async function handleFounderInbox(req, res, inbox, options = {}) {
         body = "/approve";
       } else {
         const message = typeof input.message === "string" ? input.message.trim() : "";
-        if (!message || message.length > 4000 || /^\\/(approve|changes)\\b/i.test(message)) {
+        const lowerMessage = message.toLowerCase();
+        if (!message || message.length > 4000 || lowerMessage === "/approve" || lowerMessage.startsWith("/approve ") || lowerMessage === "/changes" || lowerMessage.startsWith("/changes ")) {
           return respond(400, { error: "Enter a message of 1–4,000 characters. Studio manages the AI Org command prefix." });
         }
         body = "/changes " + message;
