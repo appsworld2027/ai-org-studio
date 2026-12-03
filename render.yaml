@@ -1,0 +1,12 @@
+services:
+  - type: web
+    name: ai-org-studio-test
+    runtime: node
+    plan: free
+    buildCommand: bash bin/render-build.sh
+    startCommand: bash bin/render-studio.sh
+    healthCheckPath: /healthz
+    autoDeployTrigger: commit
+    envVars:
+      - key: NODE_VERSION
+        value: 22.22.0

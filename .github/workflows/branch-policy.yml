@@ -1,4 +1,5 @@
 name: Branch policy
+
 on:
   pull_request:
   create:
@@ -12,22 +13,9 @@ permissions:
 
 jobs:
   branch-policy:
-    name: Zero Unmerged Branch Policy
-    runs-on: ubuntu-latest
-    timeout-minutes: 3
-    steps:
-      - uses: actions/checkout@v5
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@v5
-        with:
-          node-version: 22
-      - name: Validate tool branch naming and remote branch limits
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-          GITHUB_REPOSITORY: ${{ github.repository }}
-          GITHUB_HEAD_REF: ${{ github.head_ref }}
-          GITHUB_REF_NAME: ${{ github.ref_name }}
-          GITHUB_REF_TYPE: ${{ github.ref_type }}
-          GITHUB_EVENT_NAME: ${{ github.event_name }}
-        run: node scripts/branch-policy.mjs
+    uses: appsworld2027/parent-plus-ai-org/.github/workflows/reusable-branch-policy.yml@main
+    with:
+      max_branches_per_tool: 3
+      current_branch: ${{ github.head_ref || (github.ref_name == 'main' && '' || github.ref_name) }}
+      event_name: ${{ github.event_name }}
+      ref_type: ${{ github.ref_type }}

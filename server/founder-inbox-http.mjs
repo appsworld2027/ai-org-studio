@@ -8,8 +8,62 @@ export async function handleFounderInbox(req, res, inbox, options = {}) {
   };
 
   const dispatchEnabled = typeof options.dispatch === "function";
+  async function decisionGate(task) {
+    const fallback = "Could not verify private repository and free-only worker eligibility; founder commands are paused.";
+    if (typeof options.canDispatch !== "function") return { enabled: false, reason: fallback };
+    try {
+      const gate = await options.canDispatch();
+      const eligible = gate?.enabled === true && (gate.products || []).some(product =>
+        product.id === task.productId && String(product.repo || "").toLowerCase() === String(task.repository || "").toLowerCase());
+      return { enabled: eligible, reason: eligible ? "" : (gate?.reason || fallback) };
+    } catch { return { enabled: false, reason: fallback }; }
+  }
+  function pendingDecision(task, version) {
+    return Boolean(version && task?.decisionVersion === version);
+  }
 
   if (req.method === "GET") {
+    const url = new URL(req.url || "/api/founder-inbox", "http://localhost");
+    const requestId = url.searchParams.get("requestId");
+    if (requestId) {
+      const task = inbox.get(requestId);
+      if (!task) return respond(404, { error: "Founder task not found" });
+      if (!task.githubIssueNumber || !task.repository) {
+        return respond(200, {
+          task,
+          issue: null,
+          comments: [],
+          stage: "draft",
+          approvalReady: false,
+          canReply: false,
+          replyDisabledReason: "Maya has not received this idea yet."
+        });
+      }
+      if (typeof options.getConversation !== "function") {
+        return respond(503, { error: "Maya conversation is not connected in this Studio build." });
+      }
+      try {
+        const conversation = await options.getConversation(task);
+        const latestTask = inbox.get(requestId) || task;
+        if (conversation.canReply) {
+          const gate = await decisionGate(latestTask);
+          if (!gate.enabled) return respond(200, { task: latestTask, ...conversation, canReply: false, replyDisabledReason: gate.reason });
+          if (pendingDecision(inbox.get(requestId), conversation.decisionVersion)) {
+            return respond(200, { task: inbox.get(requestId), ...conversation, canReply: false, replyDisabledReason: "A founder command for this contract was already attempted. Check the canonical issue and await controller evidence before another decision." });
+          }
+          if (typeof conversation.decisionVersion !== "string" || !conversation.decisionVersion) {
+            return respond(200, { task: latestTask, ...conversation, canReply: false, replyDisabledReason: "The current feature contract version could not be verified." });
+          }
+        }
+        return respond(200, { task: latestTask, ...conversation });
+      } catch (error) {
+        return respond(502, {
+          error: "Unable to load Maya conversation.",
+          message: String(error.message || "GitHub conversation lookup failed").slice(0, 300)
+        });
+      }
+    }
+
     let gate = { enabled: dispatchEnabled, products: options.products || [], reason: "" };
     if (dispatchEnabled && typeof options.canDispatch === "function") {
       try { gate = await options.canDispatch(); }
@@ -46,6 +100,98 @@ export async function handleFounderInbox(req, res, inbox, options = {}) {
 
     const input = JSON.parse(Buffer.concat(chunks).toString("utf8"));
 
+    if (input?.action === "reply" || input?.action === "approve") {
+      const conversationTask = inbox.get(input.requestId);
+      if (!conversationTask || !conversationTask.githubIssueNumber || !conversationTask.repository) {
+        return respond(409, { error: "This idea has not been sent to Maya yet." });
+      }
+      if (typeof options.getConversation !== "function" || typeof options.reply !== "function") {
+        return respond(503, { error: "Maya conversation replies are not connected in this Studio build." });
+      }
+      const gate = await decisionGate(conversationTask);
+      if (!gate.enabled) return respond(423, { error: "Founder commands are paused.", message: gate.reason });
+      let conversation;
+      try { conversation = await options.getConversation(conversationTask); }
+      catch (error) {
+        return respond(502, { error: "Unable to verify Maya conversation state.", message: String(error.message || "GitHub lookup failed").slice(0, 300) });
+      }
+      if (!conversation.approvalReady || !conversation.canReply) {
+        return respond(423, {
+          error: "Maya is not waiting for a founder decision yet.",
+          message: conversation.replyDisabledReason || "Wait until Maya publishes the feature contract and the founder-decision stage is active."
+        });
+      }
+      if (typeof input.decisionVersion !== "string" || !input.decisionVersion || input.decisionVersion !== conversation.decisionVersion) {
+        return respond(409, { error: "Feature contract version changed or is unavailable.", message: "Refresh the canonical conversation and review the current contract before deciding." });
+      }
+
+      let body;
+      if (input.action === "approve") {
+        body = "/approve";
+      } else {
+        const message = typeof input.message === "string" ? input.message.trim() : "";
+        const lowerMessage = message.toLowerCase();
+        if (!message || message.length > 4000 || lowerMessage === "/approve" || lowerMessage.startsWith("/approve ") || lowerMessage === "/changes" || lowerMessage.startsWith("/changes ")) {
+          return respond(400, { error: "Enter a message of 1–4,000 characters. Studio manages the AI Org command prefix." });
+        }
+        body = "/changes " + message;
+      }
+
+      // Persist the attempt before the asynchronous GitHub mutation. This prevents a second
+      // command for the same contract from this inbox, even when the first outcome is uncertain.
+      if (pendingDecision(inbox.get(conversationTask.requestId), input.decisionVersion)) {
+        return respond(409, { error: "A founder command for this contract has already been attempted.", message: "Check the canonical issue and await controller evidence; do not repeat the command." });
+      }
+      inbox.update(conversationTask.requestId, {
+        status: "founder-command-posting",
+        workerDispatchStatus: "founder-command-posting",
+        decisionVersion: input.decisionVersion,
+        decisionCommand: input.action,
+        executionVerified: false,
+        dispatchError: ""
+      });
+      let comment;
+      try { comment = await options.reply(conversationTask, body, input.decisionVersion); }
+      catch (error) {
+        try { inbox.update(conversationTask.requestId, { status: "founder-command-receipt-uncertain", workerDispatchStatus: "founder-command-receipt-uncertain" }); } catch { /* attempt remains recorded */ }
+        return respond(502, { error: "Founder command receipt is unverified.", message: "Check the canonical issue before taking further action. " + String(error.message || "GitHub comment failed").slice(0, 200) });
+      }
+      let updatedTask = conversationTask;
+      let receiptWarning = "";
+      try {
+        updatedTask = inbox.update(conversationTask.requestId, {
+          status: input.action === "approve" ? "approval-posted" : "revision-posted",
+          workerDispatchStatus: "founder-command-posted-awaiting-controller",
+          executionVerified: false,
+          dispatchError: ""
+        });
+      } catch { receiptWarning = " The GitHub comment was posted, but the local inbox receipt could not be updated; check the canonical issue before taking further action."; }
+      return respond(201, {
+        task: updatedTask,
+        comment,
+        message: (input.action === "approve" ? "Your approval command" : "Your revision command") +
+          " was posted to the canonical AI Org issue. Controller acceptance and worker execution are not yet verified." + receiptWarning
+      });
+    }
+    if (input?.action != null) {
+      return respond(400, { error: "Unsupported Founder Inbox action." });
+    }
+
+    if (input?.draftOnly === true) {
+      const product = await options.resolveProduct?.(input.productId) ??
+        (options.products || []).find(candidate => candidate.id === input.productId);
+      if (!product?.id || !product.repo || !product.name) {
+        return respond(400, { error: "Select a registered product before saving the idea." });
+      }
+      task = inbox.submit({
+        requestId: input.requestId, title: input.title, description: input.description,
+        productId: product.id, product: product.name, repository: product.repo, draftOnly: true,
+      });
+      if (task.status !== "draft") {
+        return respond(409, { task, error: "This request already has an intake record. Reopen Founder Inbox to check its status." });
+      }
+      return respond(201, { task, message: "Idea draft saved. Maya has not received it." });
+    }
     if (!dispatchEnabled) {
       task = inbox.submit(input);
       return respond(201, {
@@ -108,7 +254,7 @@ export async function handleFounderInbox(req, res, inbox, options = {}) {
       githubIssueUrl: result.taskUrl,
       assignedRole: result.assignedRole || "maya-ai-pm",
       engine: result.engine || "free",
-      provider: result.provider || "groq",
+      provider: result.provider || "selected by the AI Org router",
       model: result.model || "selected by AI Org router",
       executionVerified: false,
       workerDispatchStatus: result.workerDispatchStatus || "issue-created-awaiting-worker",
@@ -143,3 +289,4 @@ export async function handleFounderInbox(req, res, inbox, options = {}) {
     });
   }
 }
+

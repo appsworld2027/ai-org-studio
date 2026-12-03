@@ -1,7 +1,9 @@
 // Read-only revision-bound view. Never infer credentials, quota, runtime or approval from configuration.
 const defaultHandbook = {repo:'appsworld2027/parent-plus-ai-org',ref:'main'};
-const model = (v, provider) => typeof v === 'string' && v.startsWith(provider + '/') && /^[a-z0-9][a-z0-9._/-]+$/i.test(v.slice(provider.length+1));
-const unique = v => Array.isArray(v) && v.length > 0 && new Set(v).size === v.length;
+const routeId = value => typeof value === 'string' &&
+ /^[a-z0-9][a-z0-9._-]{0,63}\/[A-Za-z0-9][A-Za-z0-9._:/+-]{0,255}$/.test(value);
+const preferences = values => Array.isArray(values) ? [...new Set(values.filter(routeId))] : [];
+const empty = values => Array.isArray(values) && values.length === 0;
 function locate(readManifest) {
  let manifest;
  try { manifest = JSON.parse(readManifest()); }
@@ -22,22 +24,21 @@ export async function readWorkerPolicy({ghJson,readManifest}) {
   const file = await ghJson('repos/'+repo+'/contents/governance/AUTONOMY_POLICY.json?ref='+sha);
   if (file?.encoding !== 'base64' || typeof file.content !== 'string') throw Error('Policy content unavailable');
   const e = JSON.parse(Buffer.from(file.content,'base64').toString('utf8'))?.execution, p = e?.providerPolicy;
-  const builders = p?.builderPreference, evaluation = p?.evaluationBuilderPreference, reviewer = p?.independentReviewer;
+  const freedom = e?.modelFreedom;
   if (e?.allowPaidFallback !== false || e?.allowedEngines?.length !== 1 || e.allowedEngines[0] !== 'free' ||
       p?.mode !== 'free-only' || p.paidFallback !== false || p.subscriptionAuthentication !== false ||
       p.eligibilityRequired !== true || p.eligibilityVariable !== 'AI_ORG_PROVIDER_ELIGIBILITY' ||
-      p.billingGuard !== 'provider-enforced-no-charge' || p.unverifiedAction !== 'pause' || p.receiptMaxAgeDays !== 30 ||
-      p.nvidiaReviewerEnabled !== false || p.nvidiaMode !== 'supervised-synthetic-evaluation-only' ||
-      p.reviewerModelFamilyMustDifferFromBuilder !== true ||
-      !unique(builders) || !builders.every(m=>model(m,'groq')) ||
-      !unique(evaluation) || !evaluation.every(m=>model(m,'groq')||model(m,'nvidia')) ||
-      !model(reviewer,'groq') || evaluation.includes(reviewer) || builders.includes(reviewer) ||
-      !builders.every(m=>evaluation.includes(m)) || e.freeModels?.builder !== builders[0] ||
-      e.freeModels?.builderPreferred !== builders[0] || e.freeModels?.reviewer !== reviewer ||
-      !model(e.freeModels?.nvidiaEvaluationBuilder,'nvidia') || !evaluation.includes(e.freeModels.nvidiaEvaluationBuilder)) {
+      p.billingGuard !== 'provider-enforced-no-charge' || p.unverifiedAction !== 'pause' ||
+      freedom?.providerSelection !== 'provider-agnostic' ||
+      !empty(freedom.providerAllowlist) || !empty(freedom.modelAllowlist) ||
+      freedom.discoverProviders !== true || freedom.discoverModels !== true ||
+      freedom.preferencesAreAdvisory !== true || freedom.fallback !== 'any-qualified-zero-charge-route' ||
+      freedom.requireCurrentZeroChargeEligibility !== true || freedom.requireAdapterQualification !== true ||
+      freedom.requireToolCallingQualification !== true || freedom.requireDistinctReviewerModelFamily !== true ||
+      freedom.paidInferenceAllowed !== false || freedom.paidFallbackAllowed !== false) {
    throw Error('Unsupported worker policy');
   }
-  return {status:'configured-unverified',dispatchEligible:false,eligibilityRequired:true,eligibilityVariable:p.eligibilityVariable,billingGuard:p.billingGuard,reason:'Provider billing eligibility, model identity, adapter qualification and runtime quota cannot be verified from the policy document alone; Studio dispatch remains disabled.',repo,ref,sha,engine:'free',builders:[...builders],reviewer,evaluation:[...evaluation],nvidiaMode:p.nvidiaMode};
+  return {status:'configured-unverified',dispatchEligible:false,eligibilityRequired:true,eligibilityVariable:p.eligibilityVariable,billingGuard:p.billingGuard,reason:'Provider billing eligibility, model identity, adapter qualification and runtime quota cannot be verified from the policy document alone; Studio dispatch remains disabled.',repo,ref,sha,engine:'free',builders:preferences(p.builderPreference),reviewer:routeId(p.independentReviewer)?p.independentReviewer:undefined,evaluation:preferences(p.evaluationBuilderPreference),nvidiaMode:p.nvidiaMode};
  } catch { return {status:'unavailable'}; }
 }
 export function workerPolicyNote(p) {

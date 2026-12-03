@@ -13,7 +13,7 @@ import { startFakeModels } from "./fake/models.mjs";
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || "playwright");
 const results = []; let failed = 0;
-const check = async (id, name, fn) => { try { await fn(); results.push(`PASS ${id} ${name}`); } catch (e) { failed++; results.push(`FAIL ${id} ${name}: ${e.message.split("\n")[0]}`); } };
+const check = async (id, name, fn) => { try { await fn(); results.push(`PASS ${id} ${name}`); } catch (e) { failed++; results.push(`FAIL ${id} ${name}: ${e.message}`); } };
 const assert = (c, m) => { if (!c) throw new Error(m); };
 const freePort = () => new Promise((ok) => { const s = net.createServer(); s.listen(0, "127.0.0.1", () => { const p = s.address().port; s.close(() => ok(p)); }); });
 const rawGet = (port, path, cookie) => new Promise((ok) => { const s = net.connect(port, "127.0.0.1", () => s.write(`GET ${path} HTTP/1.1\r\nHost: 127.0.0.1\r\n${cookie ? `Cookie: studio_key=${cookie}\r\n` : ""}Connection: close\r\n\r\n`)); let d = ""; s.on("data", (x) => (d += x)); s.on("end", () => ok(d.split(" ")[1])); });
@@ -103,6 +103,21 @@ try {
     assert(srvOut.includes(`?k=${TOKEN}`), "start-up output prints the private link");
     const typed = await fetch(`${base}/?authuser=0?k=${TOKEN}`, { redirect: "manual" });
     assert(typed.status === 302 && /studio_key=/.test(typed.headers.get("set-cookie") || ""), `key typed after Cloud Shell's ?authuser=0 works: ${typed.status}`);
+  });
+
+  await check("ST-41", "workspace and idea entry open without optional terminal assets", async () => {
+    const isolated = await browser.newContext();
+    try {
+      await isolated.route("**/vendor/*.js", route => route.abort());
+      const founder = await isolated.newPage();
+      await founder.goto(`${base}/?k=${TOKEN}`);
+      await founder.getByRole("tab", { name: "Other models" }).waitFor();
+      assert(await founder.getByRole("tab", { name: "Prototype" }).isVisible());
+      await founder.getByRole("button", { name: "Start with Maya" }).click();
+      await founder.getByRole("button", { name: "Save idea draft" }).waitFor();
+    } finally {
+      await isolated.close();
+    }
   });
 
   const ctx = await browser.newContext({ viewport: { width: 1400, height: 860 } });
@@ -394,6 +409,8 @@ try {
     assert(call.auth === "Bearer good-key" && call.body.model === "test/model-a" && /Parent Plus/.test(call.body.messages[0].content), "model got key, model id and the product rules");
   });
   await check("ST-17", "Other models: conversations are saved and reopen after a reload", async () => {
+    // The visible reply can precede the durable save and Garage checkpoint.
+    await page.waitForSelector("#btnSend:enabled");
     await page.reload(); await page.waitForSelector("#chatPane:not([hidden])");
     await page.waitForSelector(".msg.me:has-text('Write down my dark mode idea')", { timeout: 8000 });
     assert(await page.isVisible(".msg.ai:has-text('I read the README')"), "assistant reply restored");
@@ -547,10 +564,15 @@ try {
       const inboxState = await inbox.innerText();
       assert(parentPlusOptionCount === 1, `only a GitHub-verified private product repository is dispatchable; options=${parentPlusOptionCount}; state=${inboxState}`);
       await inbox.getByLabel("Product repository").selectOption("parent-plus");
-      await inbox.getByLabel("Task title").fill("E2E founder request");
-      await inbox.getByLabel("Requested outcome").fill("Review the registration journey and report its top three edge cases.");
-      await inbox.getByRole("button", { name: "Send to AI Org" }).click();
-      await page.waitForFunction(() => document.querySelector("#founder-inbox-dialog")?.innerText.includes("worker execution is not yet verified"), null, { timeout: 12000 });
+      await inbox.getByLabel("Idea or problem").fill("E2E founder request");
+      await inbox.getByLabel("Context and desired outcome").fill("Review the registration journey and report its top three edge cases.");
+      await inbox.getByRole("button", { name: "Start Maya discovery" }).click();
+      await inbox.getByRole("heading", { name: "Maya conversation" }).waitFor({ timeout: 12000 });
+      await inbox.getByText("AI Org stage: ai:discovery", { exact: true }).waitFor({ timeout: 12000 });
+      assert(await inbox.getByText(/worker execution is not established by this stage alone/i).isVisible(), "discovery stage is not represented as an active worker");
+      assert(await inbox.getByRole("button", { name: /approve feature contract|post feature contract approval/i }).count() === 0, "unverified discovery does not expose founder approval");
+      assert(await inbox.getByRole("button", { name: /ask Maya to revise/i }).count() === 0, "unverified discovery does not expose a work-triggering command");
+      await inbox.getByRole("button", { name: "Back to Founder Inbox" }).click();
       assert(await inbox.getByText("Open AI Org issue #500").isVisible(), "GitHub issue link displayed");
       assert(submittedPayload?.requestId, "the browser submitted a stable idempotency key");
       const firstIssues = JSON.parse(readFileSync(join(home, "fake-dispatched-issues.json"), "utf8"));

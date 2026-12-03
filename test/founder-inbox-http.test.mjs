@@ -8,6 +8,9 @@ import { createFounderInbox } from "../server/founder-inbox.mjs";
 import { handleFounderInbox } from "../server/founder-inbox-http.mjs";
 
 const product = { id: "parent-plus", name: "Parent Plus", repo: "appsworld2027/Parent-plus-" };
+const decisionVersion = "abcdef123456:77";
+const eligible = async () => ({ enabled: true, products: [product] });
+const readyConversation = async () => ({ approvalReady: true, canReply: true, decisionVersion });
 
 function request(method, body) {
   const req = Readable.from(body === undefined ? [] : [Buffer.from(JSON.stringify(body))]);
@@ -164,3 +167,263 @@ test("local-only mode is explicit and never claims execution", async (t) => {
   assert.equal(res.body.executionEnabled, false);
   assert.equal(res.body.task.status, "queued");
 });
+
+test("an idea can be saved and recovered while Maya dispatch is blocked", async (t) => {
+  const store = inbox(t);
+  const res = response();
+  await handleFounderInbox(request("POST", { ...input, draftOnly: true }), res, store, {
+    resolveProduct: () => product,
+    dispatch: async () => assert.fail("a draft must not dispatch"),
+    canDispatch: async () => assert.fail("a draft must not query dispatch eligibility"),
+  });
+  assert.equal(res.statusCode, 201);
+  assert.equal(res.body.task.status, "draft");
+  assert.equal(res.body.task.executionVerified, false);
+  assert.equal(store.get(input.requestId).description, input.description);
+  assert.match(res.body.message, /Maya has not received it/);
+});
+
+test("a draft retry cannot present an existing submission as unsent", async (t) => {
+  const store = inbox(t);
+  store.submit({ ...input, product: product.name, repository: product.repo });
+  store.update(input.requestId, { status: "submitted", githubIssueNumber: 12 });
+  const res = response();
+  await handleFounderInbox(request("POST", { ...input, draftOnly: true }), res, store, {
+    resolveProduct: () => product,
+    dispatch: async () => assert.fail("draft retry must not dispatch"),
+  });
+  assert.equal(res.statusCode, 409);
+  assert.equal(res.body.task.githubIssueNumber, 12);
+  assert.doesNotMatch(res.body.error, /Maya has not received/);
+});
+
+
+test("GET returns the canonical Maya conversation for a submitted task", async (t) => {
+  const store = inbox(t);
+  store.submit({ ...input, product: product.name, repository: product.repo });
+  store.update(input.requestId, {
+    status: "submitted",
+    githubIssueNumber: 77,
+    githubIssueUrl: "https://github.com/appsworld2027/Parent-plus-/issues/77"
+  });
+  const req = request("GET");
+  req.url = `/api/founder-inbox?requestId=${input.requestId}`;
+  const res = response();
+  await handleFounderInbox(req, res, store, {
+    getConversation: async task => ({
+      issue: { number: task.githubIssueNumber, state: "open" },
+      stage: "ai:founder-decision",
+      approvalReady: true,
+      canReply: true,
+      comments: [{ id: 1, author: "github-actions[bot]", body: "Maya's proposal" }]
+    })
+  });
+  assert.equal(res.statusCode, 200);
+  assert.equal(res.body.task.githubIssueNumber, 77);
+  assert.equal(res.body.stage, "ai:founder-decision");
+  assert.equal(res.body.approvalReady, true);
+  assert.equal(res.body.canReply, false);
+  assert.equal(res.body.comments[0].author, "github-actions[bot]");
+});
+
+test("GET makes clear that a saved draft has not reached Maya", async (t) => {
+  const store = inbox(t);
+  store.submit({ ...input, product: product.name, repository: product.repo, draftOnly: true });
+  const req = request("GET");
+  req.url = `/api/founder-inbox?requestId=${input.requestId}`;
+  const res = response();
+  let lookedUp = false;
+  await handleFounderInbox(req, res, store, {
+    getConversation: async () => { lookedUp = true; return {}; }
+  });
+  assert.equal(res.statusCode, 200);
+  assert.equal(res.body.stage, "draft");
+  assert.equal(res.body.canReply, false);
+  assert.match(res.body.replyDisabledReason, /has not received/i);
+  assert.equal(lookedUp, false);
+});
+
+test("POST sends founder revisions as the canonical /changes command", async (t) => {
+  const store = inbox(t);
+  store.submit({ ...input, product: product.name, repository: product.repo });
+  store.update(input.requestId, { status: "submitted", githubIssueNumber: 77 });
+  let posted = "";
+  const res = response();
+  await handleFounderInbox(request("POST", {
+    action: "reply",
+    requestId: input.requestId,
+    decisionVersion,
+    message: "Please clarify the parent onboarding journey."
+  }), res, store, {
+    canDispatch: eligible,
+    getConversation: readyConversation,
+    reply: async (_task, body) => { posted = body; return { id: 99, body }; }
+  });
+  assert.equal(res.statusCode, 201);
+  assert.equal(posted, "/changes Please clarify the parent onboarding journey.");
+  assert.equal(res.body.comment.id, 99);
+  assert.match(res.body.message, /posted to the canonical AI Org issue/i);
+  assert.equal(store.get(input.requestId).status, "revision-posted");
+});
+
+test("POST requires Maya's contract-ready founder decision before replying", async (t) => {
+  const store = inbox(t);
+  store.submit({ ...input, product: product.name, repository: product.repo });
+  store.update(input.requestId, { status: "submitted", githubIssueNumber: 77 });
+  let posted = false;
+  const res = response();
+  await handleFounderInbox(request("POST", {
+    action: "reply",
+    requestId: input.requestId,
+    decisionVersion,
+    message: "Please change the scope."
+  }), res, store, {
+    canDispatch: eligible,
+    getConversation: async () => ({
+      approvalReady: false,
+      canReply: false,
+      replyDisabledReason: "Maya has not prepared a founder decision yet."
+    }),
+    reply: async () => { posted = true; }
+  });
+  assert.equal(res.statusCode, 423);
+  assert.equal(posted, false);
+});
+
+test("POST approval records the posted command, not controller acceptance or execution", async (t) => {
+  const store = inbox(t);
+  store.submit({ ...input, product: product.name, repository: product.repo });
+  store.update(input.requestId, { status: "submitted", githubIssueNumber: 77 });
+  let posted = "";
+  const res = response();
+  await handleFounderInbox(request("POST", {
+    action: "approve",
+    requestId: input.requestId,
+    decisionVersion
+  }), res, store, {
+    canDispatch: eligible,
+    getConversation: readyConversation,
+    reply: async (_task, body, version) => { assert.equal(version, decisionVersion); posted = body; return { id: 100, body }; }
+  });
+  assert.equal(res.statusCode, 201);
+  assert.equal(posted, "/approve");
+  assert.equal(store.get(input.requestId).status, "approval-posted");
+  assert.equal(store.get(input.requestId).decisionVersion, decisionVersion);
+  assert.equal(store.get(input.requestId).executionVerified, false);
+  assert.match(res.body.message, /controller acceptance and worker execution are not yet verified/i);
+});
+
+test("POST rejects founder-supplied AI Org command prefixes", async (t) => {
+  const store = inbox(t);
+  store.submit({ ...input, product: product.name, repository: product.repo });
+  store.update(input.requestId, { status: "submitted", githubIssueNumber: 77 });
+  const res = response();
+  await handleFounderInbox(request("POST", {
+    action: "reply",
+    requestId: input.requestId,
+    decisionVersion,
+    message: "/approve"
+  }), res, store, {
+    canDispatch: eligible,
+    getConversation: readyConversation,
+    reply: async () => assert.fail("Studio must manage command prefixes")
+  });
+  assert.equal(res.statusCode, 400);
+});
+
+function submittedStore(t) {
+  const store = inbox(t);
+  store.submit({ ...input, product: product.name, repository: product.repo });
+  store.update(input.requestId, { status: "submitted", githubIssueNumber: 77 });
+  return store;
+}
+
+test("POST rechecks privacy and worker eligibility before posting either command", async (t) => {
+  const store = submittedStore(t);
+  const gates = [undefined, async () => ({ enabled: false, reason: "Repository is public" }), async () => ({ enabled: true, products: [{ ...product, repo: "other/repo" }] }), async () => { throw new Error("unavailable"); }];
+  for (const action of ["approve", "reply"]) for (const canDispatch of gates) {
+    const res = response();
+    await handleFounderInbox(request("POST", { action, requestId: input.requestId, decisionVersion, message: "Revise scope" }), res, store, {
+      canDispatch, getConversation: readyConversation, reply: async () => assert.fail("Blocked founder command must not be posted")
+    });
+    assert.equal(res.statusCode, 423);
+  }
+  assert.equal(store.get(input.requestId).status, "submitted");
+});
+
+test("GET marks conversation read-only when privacy or free eligibility cannot be verified", async (t) => {
+  const store = submittedStore(t);
+  const req = request("GET");
+  req.url = `/api/founder-inbox?requestId=${input.requestId}`;
+  const res = response();
+  await handleFounderInbox(req, res, store, {
+    canDispatch: async () => ({ enabled: false, reason: "Free eligibility is unverified" }), getConversation: readyConversation
+  });
+  assert.equal(res.statusCode, 200);
+  assert.equal(res.body.canReply, false);
+  assert.match(res.body.replyDisabledReason, /Free eligibility/);
+});
+
+test("POST rejects a stale or missing decision version and never posts a command", async (t) => {
+  const store = submittedStore(t);
+  for (const version of [undefined, "older:76"]) {
+    const res = response();
+    await handleFounderInbox(request("POST", { action: "approve", requestId: input.requestId, decisionVersion: version }), res, store, {
+      canDispatch: eligible, getConversation: readyConversation, reply: async () => assert.fail("stale decision must not post")
+    });
+    assert.equal(res.statusCode, 409);
+  }
+});
+
+test("POST prevents concurrent and repeated commands for the same contract", async (t) => {
+  const store = submittedStore(t);
+  let posted = 0;
+  let allowReceipt;
+  let postingStarted;
+  const started = new Promise(resolve => { postingStarted = resolve; });
+  const receipt = new Promise(resolve => { allowReceipt = resolve; });
+  const options = {
+    canDispatch: eligible, getConversation: readyConversation,
+    reply: async () => { posted++; postingStarted(); await receipt; return { id: 100 }; }
+  };
+  const first = response();
+  const pending = handleFounderInbox(request("POST", { action: "approve", requestId: input.requestId, decisionVersion }), first, store, options);
+  await started;
+  try {
+    const second = response();
+    await handleFounderInbox(request("POST", { action: "reply", requestId: input.requestId, decisionVersion, message: "Change scope" }), second, store, options);
+    assert.equal(second.statusCode, 409);
+    assert.equal(posted, 1);
+  } finally { allowReceipt(); await pending; }
+  assert.equal(first.statusCode, 201);
+  const third = response();
+  await handleFounderInbox(request("POST", { action: "approve", requestId: input.requestId, decisionVersion }), third, store, options);
+  assert.equal(third.statusCode, 409);
+  const req = request("GET");
+  req.url = `/api/founder-inbox?requestId=${input.requestId}`;
+  const detail = response();
+  await handleFounderInbox(req, detail, store, options);
+  assert.equal(detail.body.canReply, false);
+});
+
+test("POST preserves uncertain receipt and refuses an unverified repeat for the same contract", async (t) => {
+  const store = submittedStore(t);
+  const inputApproval = { action: "approve", requestId: input.requestId, decisionVersion };
+  const first = response();
+  await handleFounderInbox(request("POST", inputApproval), first, store, {
+    canDispatch: eligible, getConversation: readyConversation, reply: async () => { throw new Error("network timeout"); }
+  });
+  assert.equal(first.statusCode, 502);
+  assert.equal(store.get(input.requestId).status, "founder-command-receipt-uncertain");
+  const second = response();
+  await handleFounderInbox(request("POST", inputApproval), second, store, {
+    canDispatch: eligible, getConversation: readyConversation, reply: async () => assert.fail("uncertain receipt cannot be repeated")
+  });
+  assert.equal(second.statusCode, 409);
+  const newer = response();
+  await handleFounderInbox(request("POST", { ...inputApproval, decisionVersion: "new-contract:88" }), newer, store, {
+    canDispatch: eligible, getConversation: async () => ({ approvalReady: true, canReply: true, decisionVersion: "new-contract:88" }), reply: async () => ({ id: 101 })
+  });
+  assert.equal(newer.statusCode, 201);
+});
+
