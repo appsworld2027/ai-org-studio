@@ -16,8 +16,8 @@ import { makeLedger, summarize } from "./usage.mjs";
 import { makeWorkerUsage } from "./worker-usage.mjs";
 import { makeFounderQuality } from "./founder-quality.mjs";
 import { makeQualificationReader } from "./role-qualification.mjs";
-import { feedbackInbox, feedbackDeliveries, feedbackDeliveryDetail, feedbackFixes, feedbackFixDetail, feedbackConflicts, feedbackUsage } from "./feedback.mjs";
-import { makeStore, expand, repoOf, validUrl, HOME } from "./store.mjs";
+import { feedbackInbox, feedbackDeliveries, feedbackDeliveryDetail, feedbackFixes, feedbackFixDetail, feedbackConflicts, feedbackUsage, findPreviewUrl } from "./feedback.mjs";
+import { makeStore, expand, repoOf, validUrl, validBranchName, HOME } from "./store.mjs";
 import { PROVIDERS, publicProviders, sortModels } from "./providers.mjs";
 import { providerAllowed, modelAllowed, validProvider, validModel, planEnv, scrubPaidEnv, BLOCKED } from "./billing.mjs";
 import { runTurn } from "./agent.mjs";
@@ -171,50 +171,57 @@ const productOf = (id) => store.products.get(id) || products()[0] || null;
 async function detectPrototypes(dir) {
   try { const out = await run("git", ["-C", dir, "ls-files", "*.html"]); return out.split("\n").filter((f) => /(^|\/)(prototypes?|mockups?|design|founders)\//i.test(f) && !/node_modules|dist\/|build\//.test(f)).slice(0, 20); } catch { return []; }
 }
-async function addProduct({ repo, name, productionUrl }) {
+async function addProduct({ repo, name, productionUrl, baseBranch = "" }) {
   const full = repoOf(repo); if (!full) throw new Error("Use the GitHub name, like owner/repo, or its github.com link.");
   if (!validUrl(productionUrl)) throw new Error("The app link must start with https://");
+  if (!validBranchName(baseBranch)) throw new Error("Enter a valid intended integration branch, for example main or MM/development.");
   const meta = JSON.parse(await gh(["repo", "view", full, "--json", "name,nameWithOwner,homepageUrl,defaultBranchRef"]).catch((e) => { throw new Error(`GitHub could not open ${full}: ${e.message}`); }));
   const id = store.products.freeId(name || meta.name);
   const dir = join(WORKSPACE, id);
   if (!existsSync(join(dir, ".git"))) await run(GH, ["repo", "clone", meta.nameWithOwner, dir, "--", "--quiet"], { timeout: 600000 });
   const prototypes = await detectPrototypes(dir);
-  return store.products.save({ id, name: name || meta.name, repo: meta.nameWithOwner, dir, productionUrl: productionUrl || meta.homepageUrl || "", prototypes });
+  return store.products.save({ id, name: name || meta.name, repo: meta.nameWithOwner, dir, productionUrl: productionUrl || meta.homepageUrl || "", baseBranch, prototypes });
 }
 
 // ---------- agent board per product (cached) ----------
 const boards = new Map();
 async function loadBoard(p) {
   const R = `repos/${p.repo}`;
-  const [issues, pulls, runs, comments, backlogFile] = await Promise.all([
-    ghJson(`${R}/issues?state=open&per_page=100`), ghJson(`${R}/pulls?state=open&per_page=100`), ghJson(`${R}/actions/runs?per_page=25`),
+  const [issues, pulls, mergedPullsResponse, runs, comments, backlogFile] = await Promise.all([
+    ghJson(`${R}/issues?state=open&per_page=100`), ghJson(`${R}/pulls?state=open&per_page=100`),
+    ghJson(`${R}/pulls?state=closed&sort=updated&direction=desc&per_page=50`).catch(() => []),
+    ghJson(`${R}/actions/runs?per_page=25`),
     ghJson(`${R}/issues/comments?sort=created&direction=desc&per_page=40`), ghJson(`${R}/contents/${p.backlog || "docs/product/BACKLOG.md"}`).catch(() => null),
   ]);
   const prBy = Object.fromEntries((pulls || []).map((x) => [x.number, x]));
   for (const i of issues) if (i.pull_request && prBy[i.number]) Object.assign(i, { branch: prBy[i.number].head.ref, head: prBy[i.number].head });
+  const mergedPulls = (Array.isArray(mergedPullsResponse) ? mergedPullsResponse : []).filter(pr =>
+    pr.merged_at && pr.merge_commit_sha && (pr.labels || []).some(label => String(label.name || label).startsWith("ai:"))
+  ).slice(0, 20);
   const backlog = backlogFile?.content ? parseBacklog(Buffer.from(backlogFile.content, "base64").toString("utf8")) : [];
   const previews = {};
-  const safePreviewUrl = (value) => {
-    try { const u = new URL(value); return u.protocol === "https:" && !!u.hostname && !u.username && !u.password; }
-    catch { return false; }
-  };
-  for (const i of issues.filter((x) => x.pull_request && x.labels.some((l) => l.name === "ai:founder-test") && x.head?.sha)) {
-    try {
-      for (const d of (await ghJson(`${R}/deployments?sha=${i.head.sha}&per_page=5`)) || []) {
-        if (d.sha !== i.head.sha || !/preview/i.test(String(d.environment || "")) || !Number.isSafeInteger(d.id)) continue;
-        const st = ((await ghJson(`${R}/deployments/${d.id}/statuses?per_page=5`)) || []).find((s) => s.state === "success" && safePreviewUrl(s.environment_url));
-        if (st) { previews[i.head.sha] = st.environment_url; break; }
-      }
-    } catch { /* no exact-candidate Preview evidence yet */ }
-  }
+  await Promise.all(issues.filter((x) => x.pull_request && x.labels.some((l) => l.name === "ai:founder-test") && x.head?.sha).map(async (item) => {
+    const url = await findPreviewUrl(p.repo, item, ghJson);
+    if (url) previews[item.head.sha] = url;
+  }));
+  // Deployment success proves an exact-candidate deployment, not Vercel access protection.
+  // No trusted protection receipt is currently wired into Studio, so founder-test links stay blocked.
+  const protectedPreviews = {};
   const wr = runs?.workflow_runs || [], agentRuns = wr.filter(isAgentEvidenceRun).slice(0, 8), jobs = {}, jobDetails = {};
   await Promise.all(agentRuns.map(async (r) => { try { jobDetails[r.id] = ((await ghJson(`${R}/actions/runs/${r.id}/jobs`))?.jobs || []); jobs[r.id] = jobDetails[r.id].flatMap((j) => j.steps || []); } catch { /* tool stays Unknown */ } }));
   const checks = {};
   await Promise.all(issues.filter((i) => i.pull_request && i.head?.sha && i.labels.some((l) => String(l.name).startsWith("ai:"))).slice(0, 8).map(async (i) => { try { checks[i.head.sha] = ((await ghJson(`${R}/commits/${i.head.sha}/check-runs?per_page=30`))?.check_runs || []).map((c) => ({ name: c.name, status: c.status, conclusion: c.conclusion })); } catch { /* tests stay unknown */ } }));
-  const b = buildBoard({ backlog, issues, runs: wr, previews, jobs, checks });
+  const mergedChecks = {};
+  await Promise.all(mergedPulls.slice(0, 8).map(async (pr) => {
+    const sha = pr.merge_commit_sha;
+    if (!sha || mergedChecks[sha]) return;
+    try { mergedChecks[sha] = ((await ghJson(`${R}/commits/${sha}/check-runs?per_page=30`))?.check_runs || []).map((c) => ({ name: c.name, status: c.status, conclusion: c.conclusion })); }
+    catch { mergedChecks[sha] = []; }
+  }));
+  const b = buildBoard({ backlog, issues, mergedPulls, mergedChecks, expectedBase: p.baseBranch || null, runs: wr, previews, protectedPreviews, jobs, checks });
   b.roster = rosterFrom({ rows: b.rows, working: b.working, comments: comments || [] });
   b.workflowEvidence = workflowEvidenceFrom(wr, jobDetails);
-  return { ...b, aiOrg: issues.some((i) => i.labels.some((l) => String(l.name).startsWith("ai:"))) || backlog.length > 0, feed: feedFrom(comments), app: appTarget({ productionUrl: p.productionUrl, demo: b.demo }), updatedAt: new Date().toISOString() };
+  return { ...b, aiOrg: issues.some((i) => i.labels.some((l) => String(l.name).startsWith("ai:"))) || mergedPulls.length > 0 || backlog.length > 0, feed: feedFrom(comments), app: appTarget({ productionUrl: p.productionUrl, demo: b.demo, previewPending: b.previewProtectionPending }), updatedAt: new Date().toISOString() };
 }
 async function board(p) {
   const c = boards.get(p.id) || { at: 0, data: null, error: null, pending: null }; boards.set(p.id, c);
@@ -664,7 +671,7 @@ if (req.method === "GET") {
 
     if (path === "/api/config") return json(res, 200, {
       platform: platform(), workspace: WORKSPACE,
-      products: products().map((p) => ({ id: p.id, name: p.name, repo: p.repo, productionUrl: p.productionUrl, prototypes: (p.prototypes || []).map((f) => f.split("/").pop()), ready: existsSync(p.dir) })),
+      products: products().map((p) => ({ id: p.id, name: p.name, repo: p.repo, productionUrl: p.productionUrl, baseBranch: p.baseBranch || "", prototypes: (p.prototypes || []).map((f) => f.split("/").pop()), ready: existsSync(p.dir) })),
       terminals: Object.entries(TERMINAL).map(([id, e]) => ({ id, name: e.name })),
       providers: publicProviders(store.keys.all()).filter((x) => x.id === "custom" || providerAllowed(x.id, process.env, x.base)), boardRefreshMs: Number(process.env.STUDIO_POLL_MS || 30000),
     });
@@ -677,8 +684,10 @@ if (req.method === "GET") {
       if (req.method === "DELETE") { store.products.remove(p.id); return json(res, 200, { ok: true, note: `Removed from the Studio. The folder ${p.dir} was kept.` }); }
       if (req.method === "PATCH") {
         const b = await readBody(req); if (!validUrl(b.productionUrl)) return json(res, 400, { error: "The app link must start with https://" });
+        const baseBranch = b.baseBranch === undefined ? p.baseBranch || "" : String(b.baseBranch ?? "").trim();
+        if (!validBranchName(baseBranch)) return json(res, 400, { error: "Enter a valid intended integration branch, for example main or MM/development." });
         const prototypes = b.rescan ? await detectPrototypes(p.dir) : p.prototypes;
-        store.products.save({ ...p, name: b.name?.trim() || p.name, productionUrl: b.productionUrl ?? p.productionUrl, prototypes }); boards.delete(p.id); return json(res, 200, { ok: true });
+        store.products.save({ ...p, name: b.name?.trim() || p.name, productionUrl: b.productionUrl ?? p.productionUrl, baseBranch, prototypes }); boards.delete(p.id); return json(res, 200, { ok: true });
       }
     }
     if ((m = path.match(/^\/api\/products\/([a-z0-9-]+)\/board$/))) {

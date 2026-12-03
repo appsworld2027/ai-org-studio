@@ -91,7 +91,14 @@ export function stageOf(labels = []) {
 
 // Builds the board: one row per backlog feature plus any loop item not on the backlog.
 // issues: GitHub issues+PRs (REST shape); runs: workflow runs; previews: { [exact PR head SHA]: verified URL }.
-export function buildBoard({ backlog = [], issues = [], runs = [], previews = {}, jobs = {}, checks = {}, now = Date.now() }) {
+export function mergeCheckState(checks = []) {
+  if (!Array.isArray(checks) || checks.length === 0) return "unknown";
+  if (checks.some((check) => check.status !== "completed")) return "pending";
+  if (checks.some((check) => !["success", "skipped", "neutral"].includes(check.conclusion))) return "failed";
+  return checks.some((check) => check.conclusion === "success") ? "verified" : "unknown";
+}
+
+export function buildBoard({ backlog = [], issues = [], mergedPulls = [], mergedChecks = {}, expectedBase = null, runs = [], previews = {}, protectedPreviews = {}, jobs = {}, checks = {}, now = Date.now() }) {
   const rows = new Map();
   for (const b of backlog) rows.set(b.slug, { slug: b.slug, title: b.title, ref: b.ref, stage: "idea", who: b.done ? "Backlog marked done (unverified)" : "Queued", kind: b.done ? "reported_done" : "queued", items: [] });
   const loopItems = issues.filter((i) => (i.labels || []).some((l) => String(l.name || l).startsWith("ai:")));
@@ -106,6 +113,47 @@ export function buildBoard({ backlog = [], issues = [], runs = [], previews = {}
     const rank = (s) => STAGES.findIndex((x) => x.id === s);
     if (st.kind === "blocked") Object.assign(row, { stage: row.stage, who: st.who, kind: "blocked" });
     else if (row.kind !== "blocked" && (row.kind === "queued" || rank(st.stage) >= rank(row.stage))) Object.assign(row, { stage: st.stage, who: st.who, kind: st.kind });
+    rows.set(slug, row);
+  }
+  // A merged PR is a reported integration event, not completion by itself.
+  // Completion requires a configured intended parent plus successful post-merge checks on the exact merge SHA.
+  for (const pr of mergedPulls) {
+    const labels = (pr.labels || []).map((label) => label.name || label);
+    const st = stageOf(labels);
+    if (!st || !pr.merged_at) continue;
+    const slug = slugOf(pr.title) || slugOf(pr.head?.ref || pr.branch || "") || `item-${pr.number}`;
+    const row = rows.get(slug) || { slug, title: pr.title.replace(/\s*\[[a-z0-9-]+\]\s*$/, ""), ref: "", stage: "idea", who: "", kind: "queued", items: [] };
+    const mergeSha = pr.merge_commit_sha || null;
+    const base = pr.base?.ref || null;
+    const checkState = mergeSha ? mergeCheckState(mergedChecks[mergeSha] || []) : "unknown";
+    const parentKnown = typeof expectedBase === "string" && expectedBase.length > 0;
+    const parentMatches = parentKnown && base === expectedBase;
+    const verified = Boolean(parentMatches && checkState === "verified");
+    row.items.push({
+      number: pr.number, title: pr.title, isPR: true, url: pr.html_url,
+      branch: pr.head?.ref || "", commit: pr.head?.sha || null,
+      mergeCommit: mergeSha, mergedAt: pr.merged_at, base,
+      assignees: (pr.assignees || []).map((assignee) => assignee.login),
+      labels, ...st
+    });
+    row.integration = {
+      state: verified ? "verified" : "reported",
+      url: pr.html_url || "",
+      base,
+      mergeCommit: mergeSha,
+      mergedAt: pr.merged_at,
+      checks: checkState,
+      expectedBase: parentKnown ? expectedBase : null,
+      reason: verified ? "" : !parentKnown
+        ? "The intended parent branch is not configured for this product."
+        : !parentMatches
+          ? "The merged PR target does not match the configured intended parent."
+          : checkState !== "verified"
+            ? "Post-merge checks on the exact merge commit are not verified."
+            : "Integration evidence is incomplete."
+    };
+    if (verified && row.kind !== "blocked") Object.assign(row, { stage: "release", who: "Verified integration", kind: "done" });
+    else if (row.kind !== "blocked" && row.kind !== "done") Object.assign(row, { stage: st.stage, who: "Merged PR; integration verification pending", kind: "merged_unverified" });
     rows.set(slug, row);
   }
   // Agents running right now: in-progress runs of the agents workflow, matched to items by title.
@@ -126,36 +174,48 @@ export function buildBoard({ backlog = [], issues = [], runs = [], previews = {}
   }
   const qa = runs.find((r) => r.status !== "completed" && /QA lab/i.test(r.name || ""));
   if (qa) working.push({ who: "QA lab", what: "1,000 personas", minutes: Math.max(0, Math.round((now - Date.parse(qa.run_started_at || qa.created_at)) / 60000)), url: qa.html_url });
-  // Demo Pack preview: a founder-test PR whose branch has a preview URL.
+  const protectedPreviewUrl = (sha) => {
+    const url = previews[sha];
+    if (protectedPreviews[sha] !== true || typeof url !== "string") return null;
+    try {
+      const parsed = new URL(url);
+      return parsed.protocol === "https:" && !!parsed.hostname && !parsed.username && !parsed.password ? url : null;
+    } catch { return null; }
+  };
+  // A deployment URL alone is not founder-ready. Require a separate exact-SHA access-control receipt.
   let demo = null;
-  for (const row of rows.values()) for (const i of row.items) if (i.labels.includes("ai:founder-test") && i.isPR) {
-    const url = previews[i.commit];
-    if (url) demo = { feature: row.title, url, number: i.number };
+  for (const row of rows.values()) for (const item of row.items) if (item.labels.includes("ai:founder-test") && item.isPR) {
+    const url = protectedPreviewUrl(item.commit);
+    if (url) demo = { feature: row.title, url, number: item.number };
   }
-  // A founder-test label is not a preview. Require a successful exact-head Preview deployment.
+  let previewProtectionPending = false;
   for (const row of rows.values()) {
     const testItems = row.items.filter((item) => item.labels.includes("ai:founder-test"));
-    const hasVerifiedPreview = testItems.some((item) => item.commit && previews[item.commit]);
-    if (testItems.length && !hasVerifiedPreview && row.kind === "founder_test") {
-      Object.assign(row, { who: "Founder-test PR", kind: "preview_pending" });
+    const hasProtectedPreview = testItems.some((item) => item.commit && protectedPreviewUrl(item.commit));
+    if (testItems.length && !hasProtectedPreview) {
+      previewProtectionPending = true;
+      if (row.kind === "founder_test") Object.assign(row, { who: "Founder-test PR", kind: "preview_pending" });
     }
   }
-  // Tests and deployment per feature: check runs on its pull request, and its preview link.
+  // Tests and deployment per feature. Founder-test links stay hidden until access control is verified.
   for (const row of rows.values()) {
     const pr = row.items.find((i) => i.isPR && i.commit);
     const cs = pr ? checks[pr.commit] || [] : [];
     row.tests = pr && cs.length ? { total: cs.length, passed: cs.filter((c) => c.conclusion === "success").length, failed: cs.filter((c) => ["failure", "cancelled", "timed_out"].includes(c.conclusion)).length, running: cs.filter((c) => c.status !== "completed").length, url: pr.url } : null;
-    row.deploy = row.items.map((i) => previews[i.commit]).find(Boolean) || null;
+    row.deploy = row.items.map((item) => item.labels.includes("ai:founder-test")
+      ? protectedPreviewUrl(item.commit)
+      : previews[item.commit]).find(Boolean) || null;
   }
   const list = [...rows.values()];
   const waiting = list.filter((r) => r.kind === "founder");
-  const next = backlog.find((b) => !b.done && !list.some((r) => r.slug === b.slug && r.kind !== "queued"));
+  const next = backlog.find((b) => !b.done && (!list.some((r) => r.slug === b.slug) || list.some((r) => r.slug === b.slug && ["queued", "merged_unverified"].includes(r.kind))));
   const decisions = list.flatMap((row) => row.items.filter((item) => item.labels.includes("ai:founder-decision") && !item.labels.includes("ai:blocked")));
   const quality = runs.filter((run) => run.status === "completed" && /quality|checks|qa|acceptance|verif/i.test(run.name || "")).slice(0, 6)
     .map((run) => ({ name: run.name, conclusion: run.conclusion, commit: run.head_sha, url: run.html_url }));
   const previewPending = list.filter((row) => row.kind === "preview_pending").length;
   const overview = {
     completed: list.filter((row) => row.kind === "done").length,
+    mergedUnverified: list.filter((row) => row.kind === "merged_unverified").length,
     reportedDone: list.filter((row) => row.kind === "reported_done").length,
     blocked: list.filter((row) => row.kind === "blocked").length,
     upcoming: list.filter((row) => row.kind === "queued").length,
@@ -165,7 +225,7 @@ export function buildBoard({ backlog = [], issues = [], runs = [], previews = {}
   const recent = runs.filter((r) => r.status === "completed" && /AI agents/i.test(r.name || "") && !(r.event === "schedule" && toolFromSteps(jobs[r.id]) === "Unknown")).slice(0, 8).map((r) => ({
     title: r.display_title || r.name, event: r.event, conclusion: r.conclusion, tool: toolFromSteps(jobs[r.id]), at: r.updated_at || r.created_at, url: r.html_url }));
   const idleChecks = runs.filter((r) => r.status === "completed" && r.event === "schedule" && /AI agents/i.test(r.name || "") && toolFromSteps(jobs[r.id]) === "Unknown").length;
-  return { overview, decisions, quality, recent, idleChecks, stages: STAGES, rows: list, working, waiting, demo, previewPending, next: next ? { slug: next.slug, title: next.title } : null };
+  return { overview, decisions, quality, recent, idleChecks, stages: STAGES, rows: list, working, waiting, demo, previewPending, previewProtectionPending, next: next ? { slug: next.slug, title: next.title } : null };
 }
 
 // Feed lines from recent comments, newest first, in plain language.
@@ -191,8 +251,9 @@ export function feedFrom(comments = [], limit = 8) {
 }
 
 // Picks what the "Real app" tab should show.
-export function appTarget({ productionUrl = "", demo = null }) {
+export function appTarget({ productionUrl = "", demo = null, previewPending = false }) {
   if (demo?.url) return { kind: "preview", url: demo.url, label: `Preview: ${demo.feature}` };
+  if (previewPending) return { kind: "preview_pending", url: "", label: "Founder preview access verification pending" };
   if (productionUrl) return { kind: "production", url: productionUrl, label: "Production" };
   return { kind: "none", url: "", label: "No Vercel deployment yet" };
 }

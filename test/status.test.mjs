@@ -63,6 +63,100 @@ test("buildBoard: non-backlog loop items get their own row (e.g. a QA-lab fix)",
   const b = buildBoard({ backlog: [], issues: [issue(43, "QA lab nightly: failing checks", ["ai:fix"])], runs: [] });
   assert.equal(b.rows.length, 1); assert.equal(b.rows[0].kind, "agent"); assert.equal(b.rows[0].who, "Dev, builder (fixing)");
 });
+test("merged PR is reported but not completed when its intended parent is not configured", () => {
+  const merged = {
+    number: 80, title: "Contract: Overdue fees",
+    labels: [{ name: "ai:release" }],
+    html_url: "https://g/80",
+    head: { ref: "ai/contract-needs-you-fees-overdue", sha: "candidate" },
+    base: { ref: "main" },
+    merged_at: "2026-12-02T08:00:00Z",
+    merge_commit_sha: "merge-80"
+  };
+  const b = buildBoard({
+    backlog: parseBacklog(BACKLOG),
+    mergedPulls: [merged],
+    mergedChecks: { "merge-80": [{ name: "quality", status: "completed", conclusion: "success" }] }
+  });
+  const row = b.rows.find((item) => item.slug === "needs-you-fees-overdue");
+  assert.equal(row.kind, "merged_unverified");
+  assert.equal(row.integration.base, "main");
+  assert.equal(row.integration.checks, "verified");
+  assert.equal(row.integration.expectedBase, null);
+  assert.equal(b.overview.completed, 0);
+  assert.equal(b.overview.mergedUnverified, 1);
+  assert.equal(b.next.slug, "needs-you-fees-overdue");
+});
+
+test("merged PR is completed only when exact merge checks pass and target matches configured parent", () => {
+  const merged = {
+    number: 81, title: "Contract: Overdue fees",
+    labels: [{ name: "ai:release" }],
+    html_url: "https://g/81",
+    head: { ref: "ai/contract-needs-you-fees-overdue", sha: "candidate" },
+    base: { ref: "MM/development" },
+    merged_at: "2026-12-02T08:00:00Z",
+    merge_commit_sha: "merge-81"
+  };
+  const b = buildBoard({
+    backlog: parseBacklog(BACKLOG),
+    mergedPulls: [merged],
+    mergedChecks: { "merge-81": [
+      { name: "quality", status: "completed", conclusion: "success" },
+      { name: "optional", status: "completed", conclusion: "skipped" }
+    ] },
+    expectedBase: "MM/development"
+  });
+  const row = b.rows.find((item) => item.slug === "needs-you-fees-overdue");
+  assert.equal(row.kind, "done");
+  assert.equal(row.integration.state, "verified");
+  assert.equal(b.overview.completed, 1);
+  assert.equal(b.overview.mergedUnverified, 0);
+});
+
+test("merged PR with failed or pending post-merge checks stays unverified", () => {
+  const merged = {
+    number: 82, title: "Contract: Overdue fees",
+    labels: [{ name: "ai:release" }],
+    html_url: "https://g/82",
+    head: { ref: "ai/contract-needs-you-fees-overdue", sha: "candidate" },
+    base: { ref: "main" },
+    merged_at: "2026-12-02T08:00:00Z",
+    merge_commit_sha: "merge-82"
+  };
+  for (const checks of [
+    [{ name: "quality", status: "completed", conclusion: "failure" }],
+    [{ name: "quality", status: "in_progress", conclusion: null }],
+    []
+  ]) {
+    const b = buildBoard({ mergedPulls: [merged], mergedChecks: { "merge-82": checks }, expectedBase: "main" });
+    const row = b.rows[0];
+    assert.equal(row.kind, "merged_unverified");
+    assert.notEqual(row.integration.state, "verified");
+    assert.equal(b.overview.completed, 0);
+  }
+});
+
+test("open blocked issue remains blocked even if a matching PR has merged", () => {
+  const merged = {
+    number: 83, title: "Contract: Overdue fees",
+    labels: [{ name: "ai:release" }],
+    html_url: "https://g/83",
+    head: { ref: "ai/contract-needs-you-fees-overdue", sha: "candidate" },
+    base: { ref: "main" },
+    merged_at: "2026-12-02T08:00:00Z",
+    merge_commit_sha: "merge-83"
+  };
+  const b = buildBoard({
+    issues: [issue(84, "Discovery: Overdue fees [needs-you-fees-overdue]", ["ai:blocked"])],
+    mergedPulls: [merged],
+    mergedChecks: { "merge-83": [{ name: "quality", status: "completed", conclusion: "success" }] },
+    expectedBase: "main"
+  });
+  assert.equal(b.rows[0].kind, "blocked");
+  assert.equal(b.rows[0].integration.state, "verified");
+});
+
 test("buildBoard: a running agent run is attributed to the item it works on", () => {
   const now = Date.parse("2026-11-23T10:40:00Z");
   const b = buildBoard({ backlog: parseBacklog(BACKLOG), now,
@@ -76,22 +170,37 @@ test("buildBoard: a running agent run is attributed to the item it works on", ()
 });
 test("buildBoard: Demo Pack preview is picked up from a founder-test PR", () => {
   const b = buildBoard({ backlog: parseBacklog(BACKLOG), issues: [issue(50, "Contract: Overdue fees", ["ai:delivery", "ai:founder-test"], { pull_request: {}, branch: "ai/contract-needs-you-fees-overdue", head: { sha: "abc" } })],
-    previews: { abc: "https://pp-git-x.vercel.app" } });
+    previews: { abc: "https://pp-git-x.vercel.app" }, protectedPreviews: { abc: true } });
   assert.deepEqual(b.demo, { feature: "Overdue fees in Needs you", url: "https://pp-git-x.vercel.app", number: 50 });
   assert.equal(b.rows.find((r) => r.slug === "needs-you-fees-overdue").kind, "founder_test");
   assert.deepEqual(appTarget({ productionUrl: "https://prod", demo: b.demo }), { kind: "preview", url: "https://pp-git-x.vercel.app", label: "Preview: Overdue fees in Needs you" });
 });
-test("founder-test label without an exact-SHA preview remains pending", () => {
+test("founder-test label without an exact-SHA preview and protection receipt remains pending", () => {
   const b = buildBoard({ issues: [issue(51, "Feature [feature]", ["ai:founder-test"], { pull_request: {}, branch: "feature-branch", head: { sha: "abc" } })],
     previews: { "feature-branch": "https://stale.vercel.app" } });
   assert.equal(b.demo, null);
   assert.equal(b.previewPending, 1);
   assert.equal(b.rows[0].kind, "preview_pending");
+  assert.equal(b.rows[0].deploy, null, "unprotected founder-test URL must not be exposed as the test deployment");
+  assert.equal(appTarget({ productionUrl: "https://prod", previewPending: true }).kind, "preview_pending", "production must not be substituted for an unverified founder preview");
 });
 
-test("appTarget: production when no demo, none when no Vercel (prototype only)", () => {
+test("blocked founder-test PR still suppresses production fallback when preview protection is missing", () => {
+  const b = buildBoard({
+    issues: [issue(52, "Feature [feature]", ["ai:founder-test", "ai:blocked"], {
+      pull_request: {}, branch: "feature-branch", head: { sha: "abc" }
+    })],
+    previews: { abc: "https://public-preview.example" }
+  });
+  assert.equal(b.rows[0].kind, "blocked", "the actual delivery blocker remains visible");
+  assert.equal(b.previewProtectionPending, true);
+  assert.equal(appTarget({ productionUrl: "https://prod", previewPending: b.previewProtectionPending }).kind, "preview_pending");
+});
+
+test("appTarget: production when no founder preview is pending, none when no Vercel (prototype only)", () => {
   assert.equal(appTarget({ productionUrl: "https://prod" }).kind, "production");
   assert.equal(appTarget({}).kind, "none");
+  assert.equal(appTarget({ productionUrl: "https://prod", previewPending: true }).url, "");
 });
 test("feedFrom: agent and founder lines in plain words; Vercel bot noise dropped", () => {
   const f = feedFrom(fx("comments.json"));
@@ -126,7 +235,7 @@ test("founder overview reports observed delivery and exact workflow evidence", (
       { name: "Quality", status: "in_progress" },
     ],
   });
-  assert.deepEqual(result.overview, { completed: 0, reportedDone: 1, ongoing: 1, blocked: 1, upcoming: 1 });
+  assert.deepEqual(result.overview, { completed: 0, mergedUnverified: 0, reportedDone: 1, ongoing: 1, blocked: 1, upcoming: 1 });
   assert.deepEqual(result.decisions.map(({ number, assignees }) => [number, assignees]), [[1, ["owner"]]]);
   assert.deepEqual(result.quality, [{ name: "Quality", conclusion: "failure", commit: "abc", url: "https://example.test/1" }]);
 });

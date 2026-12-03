@@ -8,6 +8,8 @@ Use the case-sensitive prefix `chatgpt` for ChatGPT, `Gemini` for Gemini, and `C
 
 Each tool may have at most three remote branches in each repository. Before creating a branch, refresh the remote inventory and check the tool's count. At three, reuse or consolidate a branch before creating another. Above three, pause all other branch work for that tool and first merge its outstanding branches into their recorded receiving branch, verify the merged changes, and reconcile the inventory to three or fewer before resuming. Retire verified merged branches under the branch preservation policy. Record the count and evidence in the integration register.
 
+The repository-level GitHub Actions workflow at `.github/workflows/branch-policy.yml` enforces canonical tool branch naming and counts every remote branch ref (including merged refs) on pull requests and pushes to `main`. It fails closed when any tool exceeds three refs. The workflow is an audit/gate only; it never deletes branches. Record retirements and exact comparison evidence in `docs/product/BRANCH_INTEGRATION_REGISTER.md`.
+
 ## 1. Core principle
 
 Whenever you create or open a working branch for a task, you own integration into its designated parent/base. A task is NOT complete merely because code is written, tests pass on the feature branch, changes are committed/pushed, a PR exists, the parent was merged INTO the feature branch or the PR is awaiting approval/merge. The intended changes must be integrated into the parent and verified. Do not transfer integration housekeeping to the founder.

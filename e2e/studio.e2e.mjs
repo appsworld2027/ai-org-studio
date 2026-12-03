@@ -449,13 +449,34 @@ try {
       const code = await rawGet(port, path, cookie.value); assert(code === "404", `${path} must be 404, got ${code}`);
     }
   });
-  await check("ST-07", "set the app link from the Studio; it loads in the Real app tab", async () => {
+  await check("ST-07", "set the app link and intended integration branch from Studio settings", async () => {
     await page.click("#tab-app"); await page.click("#btnAppLink2");
     await page.fill("#uUrl", "javascript:alert(1)"); await page.click("#formUrl button[value=default]");
     await page.waitForFunction(() => /https/.test(document.querySelector("#uErr").textContent));
-    await page.fill("#uUrl", `https://example.com/`); await page.click("#formUrl button[value=default]");
+    await page.fill("#uUrl", "https://example.com/");
+    await page.fill("#uBaseBranch", "../main"); await page.click("#formUrl button[value=default]");
+    await page.waitForFunction(() => /branch/i.test(document.querySelector("#uErr").textContent));
+    await page.fill("#uBaseBranch", "MM/development"); await page.click("#formUrl button[value=default]");
     await page.waitForFunction(() => document.querySelector("#appFrame").getAttribute("src") === "https://example.com/", null, { timeout: 5000 });
-    assert(JSON.parse(readFileSync(join(home, "products.json"))).products[0].productionUrl === "https://example.com/", "saved");
+    const saved = JSON.parse(readFileSync(join(home, "products.json"))).products[0];
+    assert(saved.productionUrl === "https://example.com/", "production app link persisted");
+    assert(saved.baseBranch === "MM/development", "intended integration branch persisted");
+  });
+  await check("ST-41", "unverified founder preview hides the iframe and never falls back to production", async () => {
+    const boardPath = "**/api/products/parent-plus/board";
+    await page.route(boardPath, async (route) => {
+      const response = await route.fetch();
+      const data = await response.json();
+      data.app = { kind: "preview_pending", url: "", label: "Founder preview access verification pending" };
+      await route.fulfill({ response, body: JSON.stringify(data) });
+    });
+    await page.reload();
+    await page.waitForFunction(() => document.querySelector("#appBanner")?.textContent.includes("Founder preview access verification pending"), null, { timeout: 8000 });
+    assert(await page.$eval("#appFrame", element => element.hidden), "unverified preview iframe is hidden");
+    assert(await page.$eval("#appFrame", element => !element.getAttribute("src")), "no production or unverified preview URL is loaded");
+    assert(await page.$eval("#appEmptyMessage", element => element.textContent.includes("production app is intentionally not substituted")), "founder sees the access-control blocker");
+    assert(await page.isVisible("#btnAppLink2"), "founder can still choose a different app link explicitly");
+    await page.unroute(boardPath);
   });
   await check("ST-22", "Claude Code: model and thinking picker above the screen restarts it with the choice", async () => {
     await openTerm("claude"); await page.waitForSelector("#tModel option[value=opus]", { state: "attached" });

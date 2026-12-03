@@ -9,11 +9,11 @@ export const FEEDBACK_STATES = {
   FIX_IN_PROGRESS: "fix_in_progress", // ai:fix issue exists; execution is not verified
   QA_IN_PROGRESS: "qa_in_progress",   // ai:qa label; QA run is not verified
   REVIEW_IN_PROGRESS: "review_in_progress", // ai:review label; independent verdict is not verified
-  READY_FOR_TEST: "ready_for_test",   // successful exact-head Preview deployment is available
+  READY_FOR_TEST: "ready_for_test",   // exact-head HTTPS Preview plus matching verified access-control receipt is available
   ACCEPTED: "accepted",               // approval comment observed; merge/release is separate
   MERGED: "merged",                   // PR merged into its target; release is separate
   BLOCKED: "blocked",                 // ai:blocked label
-  PREVIEW_PENDING: "preview_pending", // founder-test PR exists but no verified preview deployment
+  PREVIEW_PENDING: "preview_pending", // founder-test PR exists but preview access protection is not independently verified
   CLOSED_UNVERIFIED: "closed_unverified", // issue or PR closed; merge/integration not established
 };
 
@@ -41,6 +41,21 @@ function parseFounderCommand(body = "") {
   return null;
 }
 
+function newestFirst(items) {
+  if (!Array.isArray(items) || !items.length) return null;
+  if (items.length === 1) return items;
+  const hasTimes = items.every(item => Number.isFinite(Date.parse(item?.created_at || "")));
+  const hasIds = items.every(item => Number.isSafeInteger(Number(item?.id)) && Number(item.id) > 0);
+  if (!hasTimes && !hasIds) return null;
+  return [...items].sort((a, b) => {
+    if (hasTimes) {
+      const byTime = Date.parse(b.created_at) - Date.parse(a.created_at);
+      if (byTime) return byTime;
+    }
+    return Number(b.id) - Number(a.id);
+  });
+}
+
 export async function findPreviewUrl(repo, pr, getJson = ghJson) {
   const sha = pr?.head?.sha;
   if (!sha) return null;
@@ -51,17 +66,40 @@ export async function findPreviewUrl(repo, pr, getJson = ghJson) {
     } catch { return false; }
   };
   try {
-    const deployments = await getJson(`repos/${repo}/deployments?sha=${encodeURIComponent(sha)}&per_page=10`);
-    for (const deployment of Array.isArray(deployments) ? deployments.slice(0, 10) : []) {
-      if (!/preview/i.test(String(deployment.environment || "")) || deployment.sha !== sha || !Number.isSafeInteger(deployment.id)) continue;
-      const statuses = await getJson(`repos/${repo}/deployments/${deployment.id}/statuses?per_page=10`);
-      const success = (Array.isArray(statuses) ? statuses : []).find(status =>
-        status.state === "success" && safeHttps(status.environment_url)
-      );
-      if (success) return success.environment_url;
-    }
-  } catch { /* absence or inaccessible deployment evidence means no verified preview */ }
+    const deployments = await getJson(`repos/${repo}/deployments?sha=${encodeURIComponent(sha)}&per_page=20`);
+    const candidates = (Array.isArray(deployments) ? deployments : []).filter(deployment =>
+      /preview/i.test(String(deployment.environment || "")) &&
+      deployment.sha === sha &&
+      Number.isSafeInteger(deployment.id)
+    );
+    const latestDeployments = newestFirst(candidates);
+    if (!latestDeployments?.length) return null;
+    // Only the newest Preview deployment for this exact candidate is authoritative.
+    // A failed newer deployment must not fall back to an older successful URL.
+    const deployment = latestDeployments[0];
+    const statuses = await getJson(`repos/${repo}/deployments/${deployment.id}/statuses?per_page=20`);
+    const latestStatuses = newestFirst(statuses);
+    if (!latestStatuses?.length) return null;
+    const latest = latestStatuses[0];
+    return latest.state === "success" && safeHttps(latest.environment_url) ? latest.environment_url : null;
+  } catch { /* absence, stale evidence or inaccessible deployment means no verified preview */ }
   return null;
+}
+
+// A successful HTTPS deployment is not founder-test-ready without independent access-control proof
+// bound to both the exact candidate SHA and exact deployment URL.
+export function verifiedFounderPreviewUrl(candidateSha, deploymentUrl, accessControlReceipt = null) {
+  if (!candidateSha || !deploymentUrl || !accessControlReceipt) return null;
+  if (
+    accessControlReceipt.verified !== true ||
+    accessControlReceipt.accessProtected !== true ||
+    accessControlReceipt.commitSha !== candidateSha ||
+    accessControlReceipt.deploymentUrl !== deploymentUrl
+  ) return null;
+  try {
+    const url = new URL(deploymentUrl);
+    return url.protocol === "https:" && !!url.hostname && !url.username && !url.password ? deploymentUrl : null;
+  } catch { return null; }
 }
 
 export function getQASummary(comments, issueNumber) {
@@ -170,7 +208,10 @@ export async function feedbackDeliveries(p) {
     const slug = slugOf(pr.title);
     const qa = getQASummary(comments, pr.number);
     const review = getReviewVerdict(comments, pr.number);
-    const previewUrl = await findPreviewUrl(p.repo, pr);
+    const deploymentUrl = await findPreviewUrl(p.repo, pr);
+    // Studio has no trusted access-control receipt provider yet; never expose an unprotected URL.
+    const accessControlReceipt = null;
+    const previewUrl = verifiedFounderPreviewUrl(pr.head?.sha, deploymentUrl, accessControlReceipt);
 
     allDeliveries.push({
       id: pr.number,
@@ -201,7 +242,10 @@ export async function feedbackDeliveryDetail(p, number) {
 
   if (!issue) return { error: "Not found" };
   const pr = issue.pull_request ? await ghJson(`${R}/pulls/${number}`).catch(() => null) : null;
-  const previewUrl = pr ? await findPreviewUrl(p.repo, pr) : null;
+  const deploymentUrl = pr ? await findPreviewUrl(p.repo, pr) : null;
+  // Studio has no trusted access-control receipt provider yet; never expose an unprotected URL.
+  const accessControlReceipt = null;
+  const previewUrl = pr ? verifiedFounderPreviewUrl(pr.head?.sha, deploymentUrl, accessControlReceipt) : null;
 
   const labels = issue.labels.map(l => l.name);
   const slug = slugOf(issue.title);
