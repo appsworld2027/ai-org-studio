@@ -91,6 +91,22 @@
   let pendingId = null;
   let products = [];
   let executionEnabled = false;
+  let executionReason = "";
+  let dispatchProductIds = new Set();
+  let submissionInFlight = false;
+  const selectionCanDispatch = () => executionEnabled && dispatchProductIds.has(product.value);
+  function updateDispatchControls() {
+    submit.disabled = submissionInFlight || !selectionCanDispatch();
+    save.disabled = submissionInFlight || !products.length;
+    product.disabled = submissionInFlight || !products.length;
+    notice.textContent = selectionCanDispatch()
+      ? "Your idea will go to Maya first. AI Org begins engineering only after you approve the feature contract."
+      : "You can save an idea draft now. Maya dispatch is paused: " +
+        (executionReason || "the selected product is not eligible for canonical AI Org dispatch.") +
+        " No agent has received a saved draft.";
+    notice.textContent += " Saved drafts are backed up in this browser; avoid secrets or using a shared browser.";
+  }
+  product.addEventListener("change", updateDispatchControls);
   let currentTask = null;
   let reusedDraft = null;
   let conversationGeneration = 0;
@@ -133,8 +149,10 @@
     }
   }
 
-  function renderProducts(items, enabled) {
+  function renderProducts(items, enabled, eligibleIds, reason) {
     executionEnabled = enabled === true;
+    executionReason = reason || "";
+    dispatchProductIds = new Set(Array.isArray(eligibleIds) ? eligibleIds : []);
     products = (Array.isArray(items) ? items : []).filter(item => item && item.id && item.name && item.repo);
     const selected = product.value;
     product.replaceChildren();
@@ -155,9 +173,7 @@
     }
 
     // Draft capture must remain available while canonical AI Org dispatch is held.
-    product.disabled = !products.length;
-    save.disabled = !products.length;
-    submit.disabled = !products.length || !executionEnabled;
+    updateDispatchControls();
   }
 
   function renderTask(task) {
@@ -184,6 +200,7 @@
       reuse.textContent = "Reuse draft";
       reuse.onclick = () => {
         if (products.some(entry => entry.id === task.productId)) product.value = task.productId;
+        updateDispatchControls();
         title.value = task.title || "";
         description.value = task.description || "";
         pendingId = task.requestId;
@@ -242,14 +259,7 @@
     if (!response.ok) throw new Error("Could not load Founder Inbox.");
 
     const data = await response.json();
-    renderProducts(data.products, data.executionEnabled);
-
-    notice.textContent = data.executionEnabled
-      ? "Your idea will go to Maya first. AI Org begins engineering only after you approve the feature contract."
-      : "You can save an idea draft now. Maya dispatch is paused: " +
-        (data.executionReason || "the canonical AI Org worker is not currently eligible.") +
-        " No agent has received a saved draft.";
-    notice.textContent += " Saved drafts are backed up in this browser; avoid secrets or using a shared browser.";
+    renderProducts(data.products, data.executionEnabled, data.dispatchProductIds, data.executionReason);
 
     tasks.replaceChildren(tasksHeading);
     const serverTasks = Array.isArray(data.tasks) ? data.tasks : [];
@@ -469,13 +479,14 @@
 
   form.onsubmit = async event => {
     event.preventDefault();
+    if (submissionInFlight) return;
     if (!product.value) {
       status.textContent = "Select a registered product before saving or starting discovery.";
       return;
     }
 
     const draftOnly = event.submitter !== submit;
-    if (!draftOnly && !executionEnabled) return;
+    if (!draftOnly && !selectionCanDispatch()) return;
 
     const selectedProduct = products.find(item => item.id === product.value);
     if (!selectedProduct) {
@@ -483,8 +494,8 @@
       return;
     }
 
-    save.disabled = true;
-    submit.disabled = true;
+    submissionInFlight = true;
+    updateDispatchControls();
     if (reusedDraft && (reusedDraft.productId !== product.value || reusedDraft.title?.trim() !== title.value.trim() || reusedDraft.description?.trim() !== description.value.trim())) {
       pendingId = null;
       reusedDraft = null;
@@ -547,8 +558,8 @@
     } catch (error) {
       status.textContent = error.message + (browserSaved ? " Your browser backup is still saved." : "") + " — retrying will reuse the same request ID.";
     } finally {
-      save.disabled = !products.length;
-      submit.disabled = !products.length || !executionEnabled;
+      submissionInFlight = false;
+      updateDispatchControls();
     }
   };
 })();

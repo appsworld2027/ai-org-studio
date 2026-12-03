@@ -427,3 +427,44 @@ test("POST preserves uncertain receipt and refuses an unverified repeat for the 
   assert.equal(newer.statusCode, 201);
 });
 
+
+test("mixed eligibility preserves draft capture for every registered product", async (t) => {
+  const store = inbox(t);
+  const other = { id: "studio", name: "Studio", repo: "appsworld2027/ai-org-studio" };
+  const options = {
+    products: [product, other],
+    resolveProduct: id => [product, other].find(entry => entry.id === id),
+    canDispatch: async () => ({ enabled: true, products: [{ ...other, repo: other.repo.toUpperCase() }] }),
+    dispatch: async () => assert.fail("ineligible or draft request must not dispatch"),
+  };
+  const list = response();
+  await handleFounderInbox(request("GET"), list, store, options);
+  assert.deepEqual(list.body.products, [product, other]);
+  assert.deepEqual(list.body.dispatchProductIds, [other.id]);
+  const draft = response();
+  await handleFounderInbox(request("POST", { ...input, draftOnly: true }), draft, store, options);
+  assert.equal(draft.statusCode, 201);
+  const denied = response();
+  await handleFounderInbox(request("POST", input), denied, store, options);
+  assert.equal(denied.statusCode, 423);
+  assert.equal(store.list().length, 1);
+  assert.equal(store.get(input.requestId).status, "draft");
+});
+
+test("matching product ID cannot authorize dispatch to a different repository", async (t) => {
+  const store = inbox(t);
+  const options = {
+    products: [product],
+    resolveProduct: () => product,
+    canDispatch: async () => ({ enabled: true, products: [{ ...product, repo: "appsworld2027/different" }] }),
+    dispatch: async () => assert.fail("repository identity must match"),
+  };
+  const get = response();
+  await handleFounderInbox(request("GET"), get, store, options);
+  assert.deepEqual(get.body.dispatchProductIds, []);
+  assert.equal(get.body.executionEnabled, false);
+  const post = response();
+  await handleFounderInbox(request("POST", input), post, store, options);
+  assert.equal(post.statusCode, 423);
+  assert.equal(store.list().length, 0);
+});

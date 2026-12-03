@@ -1,3 +1,9 @@
+function includesProduct(products, id, repository) {
+  const repo = typeof repository === "string" ? repository.toLowerCase() : "";
+  return Boolean(repo && Array.isArray(products) && products.some(product =>
+    product?.id === id && typeof product.repo === "string" && product.repo.toLowerCase() === repo));
+}
+
 export async function handleFounderInbox(req, res, inbox, options = {}) {
   const respond = (status, data) => {
     res.writeHead(status, {
@@ -13,8 +19,7 @@ export async function handleFounderInbox(req, res, inbox, options = {}) {
     if (typeof options.canDispatch !== "function") return { enabled: false, reason: fallback };
     try {
       const gate = await options.canDispatch();
-      const eligible = gate?.enabled === true && (gate.products || []).some(product =>
-        product.id === task.productId && String(product.repo || "").toLowerCase() === String(task.repository || "").toLowerCase());
+      const eligible = gate?.enabled === true && includesProduct(gate.products, task.productId, task.repository);
       return { enabled: eligible, reason: eligible ? "" : (gate?.reason || fallback) };
     } catch { return { enabled: false, reason: fallback }; }
   }
@@ -69,10 +74,15 @@ export async function handleFounderInbox(req, res, inbox, options = {}) {
       try { gate = await options.canDispatch(); }
       catch { gate = { enabled: false, products: [], reason: "Could not verify repository privacy; dispatch is paused." }; }
     }
-    const enabled = dispatchEnabled && gate?.enabled === true;
+    const registered = options.products || gate?.products || [];
+    const dispatchProductIds = dispatchEnabled && gate?.enabled === true
+      ? registered.filter(product => includesProduct(gate.products, product.id, product.repo)).map(product => product.id)
+      : [];
+    const enabled = dispatchProductIds.length > 0;
     return respond(200, {
       tasks: options.observeTasks ? await options.observeTasks(inbox.list()) : inbox.list(),
-      products: gate?.enabled ? gate.products : (options.products || []),
+      products: registered,
+      dispatchProductIds,
       executionEnabled: enabled,
       executionReason: enabled ? "" : (gate?.reason || (dispatchEnabled
         ? "Repository privacy could not be verified; dispatch is paused."
@@ -214,7 +224,7 @@ export async function handleFounderInbox(req, res, inbox, options = {}) {
       let gate;
       try { gate = await options.canDispatch(); }
       catch { gate = { enabled: false, reason: "Could not verify repository privacy; dispatch is paused." }; }
-      if (gate?.enabled !== true || !(gate.products || []).some((item) => item.id === product.id)) {
+      if (gate?.enabled !== true || !includesProduct(gate.products, product.id, product.repo)) {
         return respond(423, {
           error: "Founder task dispatch is paused.",
           message: gate?.reason || "The product repository must be private before dispatch.",
