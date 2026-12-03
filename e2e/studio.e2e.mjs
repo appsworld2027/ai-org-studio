@@ -543,10 +543,11 @@ try {
       const inboxState = await inbox.innerText();
       assert(parentPlusOptionCount === 1, `only a GitHub-verified private product repository is dispatchable; options=${parentPlusOptionCount}; state=${inboxState}`);
       await inbox.getByLabel("Product repository").selectOption("parent-plus");
-      await inbox.getByLabel("Task title").fill("E2E founder request");
-      await inbox.getByLabel("Requested outcome").fill("Review the registration journey and report its top three edge cases.");
-      await inbox.getByRole("button", { name: "Send to AI Org" }).click();
-      await page.waitForFunction(() => document.querySelector("#founder-inbox-dialog")?.innerText.includes("worker execution is not yet verified"), null, { timeout: 12000 });
+      await inbox.getByLabel("Idea or problem").fill("E2E founder request");
+      await inbox.getByLabel("Context and desired outcome").fill("Review the registration journey and report its top three edge cases.");
+      await inbox.getByRole("button", { name: "Start Maya discovery" }).click();
+      await inbox.getByRole("heading", { name: "Maya conversation" }).waitFor({ timeout: 12000 });
+      await inbox.getByRole("button", { name: "Back to Founder Inbox" }).click();
       assert(await inbox.getByText("Open AI Org issue #500").isVisible(), "GitHub issue link displayed");
       assert(submittedPayload?.requestId, "the browser submitted a stable idempotency key");
       const firstIssues = JSON.parse(readFileSync(join(home, "fake-dispatched-issues.json"), "utf8"));
