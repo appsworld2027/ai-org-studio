@@ -19,19 +19,32 @@
   let cfg = null, product = null, engine = store.get("studio.engine", "other"), board = null, lastAppUrl = "", pollTimer = null;
 
   // ---------- terminal (Claude Code / Codex) ----------
-  const term = new window.Terminal({ fontFamily: '"Cascadia Mono", Consolas, "DejaVu Sans Mono", monospace', fontSize: 14, cursorBlink: true, scrollback: 5000,
-    theme: { background: "#10171E", foreground: "#D9E2EA", cursor: "#8FD3C4", selectionBackground: "#2E4A5C" } });
-  const fit = new window.FitAddon.FitAddon();
-  term.loadAddon(fit);
-  term.loadAddon(new window.WebLinksAddon.WebLinksAddon((e, uri) => window.open(uri, "_blank", "noopener")));
-  term.open($("#term"));
-  let tws = null, retry = 0, retryTimer = null;
+  let term, fit, tws = null, retry = 0, retryTimer = null;
   const tsend = (m) => { if (tws && tws.readyState === 1) tws.send(JSON.stringify(m)); };
-  const refit = () => { try { fit.fit(); tsend({ t: "resize", cols: term.cols, rows: term.rows }); } catch { /* hidden */ } };
-  term.onData((d) => tsend({ t: "in", d }));
-  new ResizeObserver(() => refit()).observe($("#term"));
+  const refit = () => { try { fit?.fit(); if (term) tsend({ t: "resize", cols: term.cols, rows: term.rows }); } catch { /* hidden */ } };
+  function initTerminal() {
+    if (term) return true;
+    try {
+      term = new window.Terminal({ fontFamily: '"Cascadia Mono", Consolas, "DejaVu Sans Mono", monospace', fontSize: 14, cursorBlink: true, scrollback: 5000,
+        theme: { background: "#10171E", foreground: "#D9E2EA", cursor: "#8FD3C4", selectionBackground: "#2E4A5C" } });
+      fit = new window.FitAddon.FitAddon();
+      term.loadAddon(fit);
+      term.loadAddon(new window.WebLinksAddon.WebLinksAddon((e, uri) => window.open(uri, "_blank", "noopener")));
+      term.open($("#term"));
+      term.onData((d) => tsend({ t: "in", d }));
+      new ResizeObserver(refit).observe($("#term"));
+      return true;
+    } catch {
+      term?.dispose();
+      term = fit = undefined;
+      $("#termMsg").hidden = false;
+      $("#termMsg").textContent = "Terminal view could not load. The chat workspace is still available.";
+      return false;
+    }
+  }
   const nameOf = (id) => cfg.terminals.find((e) => e.id === id)?.name || "Other models";
   function connectTerm(mode) {
+    if (!initTerminal()) return;
     clearTimeout(retryTimer);
     if (tws) { tws.onclose = null; tws.close(); }
     term.reset();
@@ -1036,12 +1049,15 @@
   (async () => {
     cfg = await api("/api/config");
     $("#where").textContent = `Private to you · ${cfg.platform.name}`;
+    if (engine !== "other" && !cfg.terminals.some((t) => t.id === engine)) engine = "other";
     renderEngines();
     $("#providerPick").replaceChildren(...cfg.providers.map((p) => el("option", { value: p.id, text: p.name })));
     $("#providerPick").value = store.get("studio.provider", "nvidia");
     if (!$("#providerPick").value) $("#providerPick").value = "nvidia";
     loadModels($("#providerPick").value);
-    if (engine !== "other" && !cfg.terminals.some((t) => t.id === engine)) engine = "other";
     await reloadConfig();
-  })();
+  })().catch(error => {
+    $("#workspaceStatus").hidden = false;
+    $("#workspaceStatus").textContent = `Studio could not load the workspace. ${error.message}`;
+  });
 })();

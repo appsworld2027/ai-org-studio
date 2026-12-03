@@ -105,6 +105,21 @@ try {
     assert(typed.status === 302 && /studio_key=/.test(typed.headers.get("set-cookie") || ""), `key typed after Cloud Shell's ?authuser=0 works: ${typed.status}`);
   });
 
+  await check("ST-41", "workspace and idea entry open without optional terminal assets", async () => {
+    const isolated = await browser.newContext();
+    try {
+      await isolated.route("**/vendor/*.js", route => route.abort());
+      const founder = await isolated.newPage();
+      await founder.goto(`${base}/?k=${TOKEN}`);
+      await founder.getByRole("tab", { name: "Other models" }).waitFor();
+      assert(await founder.getByRole("tab", { name: "Prototype" }).isVisible());
+      await founder.getByRole("button", { name: "Start an idea" }).click();
+      await founder.getByRole("button", { name: "Save idea draft" }).waitFor();
+    } finally {
+      await isolated.close();
+    }
+  });
+
   const ctx = await browser.newContext({ viewport: { width: 1400, height: 860 } });
   const page = await ctx.newPage();
   const errors = []; page.on("pageerror", (e) => errors.push(e.message)); page.on("console", (m) => m.type() === "error" && !/Failed to load resource/.test(m.text()) && errors.push(m.text()));

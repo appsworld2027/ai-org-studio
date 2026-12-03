@@ -22,11 +22,12 @@
 
 <div class="split" id="split">
   <section class="left" aria-label="AI chat">
+    <p id="workspaceStatus" class="err" role="alert" hidden></p>
     <div class="chatbar"><button type="button" class="primary" id="startFounderIdea">Start an idea</button></div>
     <div class="engines" role="tablist" aria-label="AI engine" id="engines"></div>
 
     <!-- Claude Code / Codex: real chat (structured mode), like the VS Code extension -->
-    <div class="leftpane echat" id="ePane">
+    <div class="leftpane echat" id="ePane" hidden>
       <div class="chatbar">
         <select id="eChatPick" aria-label="Conversation"></select>
         <button class="ghost" id="eNew" title="Start a new conversation">New chat</button>
