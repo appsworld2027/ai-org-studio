@@ -2,7 +2,7 @@
 
 Studio currently keeps an interrupted request in the browser. That is not proof that a GitHub issue was or was not created, and it cannot resolve the lost server receipt by itself.
 
-`server/founder-receipt-recovery.mjs` is a tested, unwired primitive. It verifies a dedicated signed ticket against a trusted founder, request, product, repository and GitHub issue creator. On the exact current private repository, a unique matching issue yields only its number and link; it never marks execution verified, reads conversation contents into the UI, or dispatches again.
+`server/founder-receipt-recovery.mjs` is the tested recovery primitive behind the disabled-by-default integration below. It verifies a dedicated signed ticket against a trusted founder, request, product, repository and GitHub issue creator. On the exact current private repository, a unique matching issue yields only its number and link; it never marks execution verified, reads conversation contents into the UI, or dispatches again.
 
 ## Conditions before wiring it to hosted Studio
 
@@ -13,3 +13,20 @@ Studio currently keeps an interrupted request in the browser. That is not proof 
 - Use a signed-in staging test to prove persistence across a server restart, ownership isolation, and zero duplicate dispatch. Keep the existing provider, repository and execution gates in place.
 
 Offline regression: `node --test test/founder-receipt-recovery.test.mjs`. No deployed endpoint or live recovery is claimed here.
+
+## Opt-in HTTP integration
+
+The same-origin hosted Founder Inbox handles `reserve-recovery` and `recover-receipt`
+when `STUDIO_RECOVERY_ENABLED=true`, `STUDIO_RECOVERY_SIGNING_KEY` is a dedicated
+32-byte base64url secret, and `STUDIO_RECOVERY_ISSUER_ID` is the verified numeric
+GitHub identity used for issue creation. Without configuration the actions remain
+unavailable. No deployment settings are changed by this code. Reservations mint
+the request ID on the server. Hosted OAuth ownership, an allowlisted private
+repository, current issuer for reservation, bounded complete GitHub read evidence,
+and a per-founder request limit are checked. Recovery does not write GitHub or
+replace Studio's inbox or approval records.
+
+The browser does not yet use the reservation. Before enabling in staging, wire
+reservation and backup before dispatch, preserve the request ID, enforce its
+binding on the submit path, then run the signed-in browser across a simulated
+restart. The synthetic HTTP suite exercises the route contracts, not hosted setup.

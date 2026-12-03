@@ -1,0 +1,97 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { Readable } from "node:stream";
+import { createFounderRecoveryActions, parseRecoveryIssuePage } from "../server/founder-recovery-actions.mjs";
+import { handleFounderInbox } from "../server/founder-inbox-http.mjs";
+
+const plan = { id: "private-fixture", repo: "example/private-fixture" };
+const source = { private: true, full_name: plan.repo, id: 90 };
+const key = Buffer.alloc(32, 45); // synthetic only
+const instant = Date.parse("2026-12-03T05:45:00.013Z");
+const issuerId = 43;
+const founder = { id: 33 };
+const headers = items => "HTTP/2.0 200 OK\r\nContent-Type: application/json\r\n\r\n" + JSON.stringify(items);
+const unknown = { state: "unknown", executionVerified: false };
+
+function fixture({ issues = [], repo = source, writer = issuerId } = {}) {
+  const reads = [];
+  const receiptRecovery = createFounderRecoveryActions({
+    key, issuerId, now: () => instant, currentFounder: req => req.founder,
+    git: async (path, { include = false } = {}) => {
+      reads.push({path, include});
+      if (path === "user") return { id: writer };
+      if (path === "repos/" + plan.repo) return repo;
+      assert(path.startsWith("repos/" + plan.repo + "/issues?"));
+      assert(include);
+      const url = new URL("https://example.test/" + path);
+      assert.equal(url.searchParams.get("per_page"), "100");
+      assert.equal(url.searchParams.get("state"), "all");
+      return headers(issues);
+    },
+  });
+  return { receiptRecovery, reads };
+}
+
+async function http(fixture, body, user = founder) {
+  const req = Readable.from([Buffer.from(JSON.stringify(body))]);
+  req.method = "POST";
+  req.headers = { "content-type": "application/json" };
+  req.founder = user;
+  const out = {};
+  const res = {
+    writeHead: (status, h) => { out.status = status; out.headers = h; },
+    end: json => { out.data = JSON.parse(json); },
+  };
+  await handleFounderInbox(req, res, new Proxy({}, { get() { assert.fail("Recovery must not access or mutate the inbox"); } }), {
+    receiptRecovery: fixture?.receiptRecovery,
+    resolveProduct: id => id === plan.id ? plan : null,
+    dispatch: () => assert.fail("Recovery must never dispatch"),
+    canDispatch: () => assert.fail("Recovery must not query any worker"),
+  });
+  assert.equal(out.headers["Cache-Control"], "no-store");
+  return out;
+}
+
+test("HTTP recovery remains off without configuration and refuses a caller identity from input", async () => {
+  const body = { action: "reserve-recovery", productId: plan.id, founderId: founder.id };
+  assert.equal((await http(null, body)).status, 503);
+  const f = fixture();
+  assert.equal((await http(f, body, null)).status, 403);
+  assert.deepEqual(f.reads, []);
+});
+
+test("verified reservation creates a server ID and a separate instance recovers only the exact issue link", async () => {
+  const a = fixture();
+  const receipt = await http(a, { action: "reserve-recovery", productId: plan.id, requestId: "client-chosen-id" });
+  assert.equal(receipt.status, 201);
+  assert.match(receipt.data.requestId, /^[a-f0-9-]{36}$/);
+  assert.notEqual(receipt.data.requestId, "client-chosen-id");
+  const id = receipt.data.requestId;
+  const slug = createHash("sha256").update(id).digest("hex");
+  const issue = { number: 77, state: "closed", user: { id: issuerId }, created_at: new Date(instant).toISOString(),
+    html_url: "https://github.com/" + plan.repo + "/issues/77",
+    body: "<!-- studio-request:" + id + " -->\nFeature slug: studio-" + slug + "\nDo not expose this fixture text" };
+  const b = fixture({ issues: [issue] });
+  const req = { action: "recover-receipt", productId: plan.id, ...receipt.data };
+  const denied = await http(b, req, { id: 64 });
+  assert.deepEqual(denied.data, unknown);
+  assert(!b.reads.some(read => read.include));
+  const found = await http(b, req);
+  assert.deepEqual(found.data, { state: "confirmed", issueNumber: 77, issueUrl: issue.html_url, executionVerified: false });
+});
+
+test("blocks public sources, wrong writers, pagination ambiguity and excess requests", async () => {
+  const body = { action: "reserve-recovery", productId: plan.id };
+  assert.equal((await http(fixture({ repo: { ...source, private: false } }), body)).status, 403);
+  assert.equal((await http(fixture({ writer: 999 }), body)).status, 503);
+  assert.equal(parseRecoveryIssuePage(headers([])).complete, true);
+  assert.equal(parseRecoveryIssuePage("HTTP/2 200\nLink: <next>; rel=next\n\n[]").complete, false);
+  assert.throws(() => parseRecoveryIssuePage("[]"), /headers/i);
+  assert.throws(() => parseRecoveryIssuePage("HTTP/2 206\n\n[]"), /status/i);
+  const limited = fixture();
+  for (let i = 0; i < 10; i++) assert.equal((await http(limited, body)).status, 201);
+  const calls = limited.reads.length;
+  assert.equal((await http(limited, body)).status, 429);
+  assert.equal(limited.reads.length, calls);
+});

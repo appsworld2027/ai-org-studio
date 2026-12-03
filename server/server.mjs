@@ -25,6 +25,7 @@ import { createFounderPilot } from "./founder-pilot.mjs";
 
 import { createFounderInbox } from "./founder-inbox.mjs";
 import { handleFounderInbox } from "./founder-inbox-http.mjs";
+import { createFounderRecoveryActions } from "./founder-recovery-actions.mjs";
 import { makeRuntimeObserver, makeRuntimeCheckpointStore } from "./runtime-status.mjs";
 import { createGithubTaskAdapter } from "./github-task-adapter.mjs";
 import { dispatchTask } from "./task-dispatch.mjs";
@@ -160,6 +161,24 @@ const readBody = (req, limit = 1 << 20) => new Promise((ok, fail) => { let d = "
 const run = (cmd, args, opts = {}) => new Promise((ok, fail) => execFile(cmd, args, { timeout: 120000, maxBuffer: 32 << 20, ...opts }, (e, out, err) => e ? fail(new Error((err || e.message).toString().trim().split("\n").slice(-1)[0])) : ok(out)));
 const gh = (args, timeout = 20000) => run(GH, args, { timeout });
 const ghJson = async (path) => JSON.parse(await gh(["api", path]) || "null");
+const receiptRecovery = (() => {
+  // Remains off unless this hosted service explicitly supplies a dedicated
+  // secret and the approved GitHub account ID used for issue creation.
+  const encoded = process.env.STUDIO_RECOVERY_SIGNING_KEY || "";
+  const issuer = process.env.STUDIO_RECOVERY_ISSUER_ID || "";
+  if (process.env.STUDIO_RECOVERY_ENABLED !== "true" || !hostedSignIn || !/^[A-Za-z0-9_-]{43}$/.test(encoded) || !/^[1-9][0-9]{0,15}$/.test(issuer)) return null;
+  const key = Buffer.from(encoded, "base64url");
+  const issuerId = Number(issuer);
+  if (key.length !== 32 || key.toString("base64url") !== encoded || !Number.isSafeInteger(issuerId)) return null;
+  return createFounderRecoveryActions({
+    key, issuerId,
+    currentFounder: req => hostedSignIn.user(req),
+    git: async (path, { include = false } = {}) => {
+      const result = await gh(["api", "--method", "GET", ...(include ? ["--include"] : []), path], 10000);
+      return include ? result : JSON.parse(result);
+    },
+  });
+})();
 const founderQuality = makeFounderQuality({ gh, ghJson });
 const observeRuntime = makeRuntimeObserver({ gh: async args => JSON.parse(await gh(args)), checkpoint: makeRuntimeCheckpointStore(garage.dir + "-runtime-local") });
 const workerUsage = makeWorkerUsage({ gh, ghJson });
@@ -615,6 +634,7 @@ if (req.method === "GET") {
         };
       };
       return await handleFounderInbox(req, res, founderInbox, {
+        receiptRecovery,
         observeTasks: observeRuntime,
         getConversation: (task) => github.getIssueConversation({
           repository: task.repository,
