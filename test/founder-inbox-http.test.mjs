@@ -469,3 +469,40 @@ test("matching product ID cannot authorize dispatch to a different repository", 
   assert.equal(post.statusCode, 423);
   assert.equal(store.list().length, 0);
 });
+
+
+test("GET keeps hosted dispatch disabled until signed receipt recovery is configured", async (t) => {
+  const store = inbox(t);
+  const res = response();
+  await handleFounderInbox(request("GET"), res, store, {
+    products: [product],
+    resolveProduct: () => product,
+    dispatch: async () => ({ status: "submitted" }),
+    canDispatch: eligible,
+    requireReceiptRecovery: true
+  });
+  assert.equal(res.statusCode, 200);
+  assert.equal(res.body.receiptRecoveryRequired, true);
+  assert.equal(res.body.receiptRecoveryEnabled, false);
+  assert.equal(res.body.executionEnabled, false);
+  assert.deepEqual(res.body.dispatchProductIds, []);
+  assert.match(res.body.executionReason, /signed receipt recovery/i);
+});
+
+test("POST blocks hosted dispatch without signed recovery before writing or dispatching", async (t) => {
+  const store = inbox(t);
+  let dispatched = false;
+  const res = response();
+  await handleFounderInbox(request("POST", input), res, store, {
+    resolveProduct: () => product,
+    dispatch: async () => { dispatched = true; return { status: "submitted" }; },
+    canDispatch: eligible,
+    requireReceiptRecovery: true
+  });
+  assert.equal(res.statusCode, 423);
+  assert.equal(res.body.executionEnabled, false);
+  assert.equal(res.body.receipt.disposition, "not-dispatched");
+  assert.equal(res.body.receipt.requestId, input.requestId);
+  assert.equal(store.list().length, 0);
+  assert.equal(dispatched, false);
+});

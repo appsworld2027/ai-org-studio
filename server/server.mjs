@@ -166,7 +166,8 @@ const receiptRecovery = (() => {
   // secret and the approved GitHub account ID used for issue creation.
   const encoded = process.env.STUDIO_RECOVERY_SIGNING_KEY || "";
   const issuer = process.env.STUDIO_RECOVERY_ISSUER_ID || "";
-  if (process.env.STUDIO_RECOVERY_ENABLED !== "true" || !hostedSignIn || !/^[A-Za-z0-9_-]{43}$/.test(encoded) || !/^[1-9][0-9]{0,15}$/.test(issuer)) return null;
+  if (process.env.STUDIO_RECOVERY_ENABLED !== "true" || hostedSignIn?.configured !== true ||
+      !/^[A-Za-z0-9_-]{43}$/.test(encoded) || !/^[1-9][0-9]{0,15}$/.test(issuer)) return null;
   const key = Buffer.from(encoded, "base64url");
   const issuerId = Number(issuer);
   if (key.length !== 32 || key.toString("base64url") !== encoded || !Number.isSafeInteger(issuerId)) return null;
@@ -635,6 +636,7 @@ if (req.method === "GET") {
       };
       return await handleFounderInbox(req, res, founderInbox, {
         receiptRecovery,
+        requireReceiptRecovery: hostedSignIn.configured,
         observeTasks: observeRuntime,
         getConversation: (task) => github.getIssueConversation({
           repository: task.repository,
