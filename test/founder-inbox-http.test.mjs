@@ -507,3 +507,36 @@ test("POST blocks hosted dispatch without signed recovery before writing or disp
   assert.equal(store.list().length, 0);
   assert.equal(dispatched, false);
 });
+
+test("hosted conversations stay readable but cannot post decisions without signed recovery", async (t) => {
+  const store = inbox(t);
+  const task = store.submit({ ...input, product: product.name, repository: product.repo });
+  store.update(task.requestId, {
+    status: "submitted", githubIssueNumber: 77, githubIssueUrl: "https://github.com/" + product.repo + "/issues/77"
+  });
+  const before = store.get(task.requestId);
+  const options = {
+    requireReceiptRecovery: true,
+    canDispatch: eligible,
+    getConversation: readyConversation,
+    reply: async () => assert.fail("hosted command must not be posted while recovery is off"),
+  };
+  const read = request("GET");
+  read.url = "/api/founder-inbox?requestId=" + task.requestId;
+  const shown = response();
+  await handleFounderInbox(read, shown, store, options);
+  assert.equal(shown.statusCode, 200);
+  assert.equal(shown.body.approvalReady, true);
+  assert.equal(shown.body.canReply, false);
+  assert.match(shown.body.replyDisabledReason, /signed receipt recovery/i);
+
+  for (const action of ["approve", "reply"]) {
+    const blocked = response();
+    await handleFounderInbox(request("POST", {
+      action, requestId: task.requestId, decisionVersion, ...(action === "reply" ? { message: "Synthetic correction" } : {})
+    }), blocked, store, options);
+    assert.equal(blocked.statusCode, 423);
+    assert.match(blocked.body.message, /signed receipt recovery/i);
+  }
+  assert.deepEqual(store.get(task.requestId), before);
+});

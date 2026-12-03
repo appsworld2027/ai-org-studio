@@ -19,6 +19,7 @@ export async function handleFounderInbox(req, res, inbox, options = {}) {
     typeof options.receiptRecovery.verifySubmission === "function";
   const recoveryBlocker = "Hosted founder dispatch is paused until signed receipt recovery is configured.";
   async function decisionGate(task) {
+    if (recoveryRequired && !recoveryAvailable) return { enabled: false, reason: recoveryBlocker };
     const fallback = "Could not verify private repository and free-only worker eligibility; founder commands are paused.";
     if (typeof options.canDispatch !== "function") return { enabled: false, reason: fallback };
     try {
