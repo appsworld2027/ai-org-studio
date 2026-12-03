@@ -38,6 +38,13 @@ test("approved testers can run offline checks while only the founder can submit 
         intakeDispatches.push(JSON.parse(options.body));
         return Response.json({ workflow_run_id: 123 });
       }
+      if (pathname.endsWith("/reminder-pilot.yml/runs")) {
+        return Response.json({ workflow_runs: [
+          { id: 128, display_title: "Reminder preview intake 999" },
+          { id: 127, display_title: "Reminder preview intake 123", event: "workflow_run", head_branch: "main",
+            path: ".github/workflows/reminder-pilot.yml", status: "completed", conclusion: "success" },
+        ] });
+      }
       if (/\/actions\/runs\/(123|124)$/.test(pathname)) {
         const id = Number(pathname.split("/").at(-1));
         return Response.json({ id, path: id === 123 ? ".github/workflows/founder-intake.yml" : ".github/workflows/quality.yml",
@@ -115,7 +122,9 @@ test("approved testers can run offline checks while only the founder can submit 
   assert.equal((await http("/api/features/124", { headers: founderHeaders })).status, 404);
   const featureStatus = await http("/api/features/123", { headers: founderHeaders });
   assert.equal(featureStatus.status, 200);
-  assert.equal((await featureStatus.json()).conclusion, "success");
+  const recorded = await featureStatus.json();
+  assert.equal(recorded.conclusion, "success");
+  assert.equal(recorded.pilot.id, 127);
   const logout = await http("/api/logout", { method: "POST", headers: headers[1] });
   assert.match(logout.headers.get("set-cookie"), /Max-Age=0/);
 });

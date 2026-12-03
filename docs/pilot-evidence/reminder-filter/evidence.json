@@ -2,11 +2,11 @@
   "ideaId": "IDEA-20261202-3a07b9f8",
   "product": "appsworld2027/disposable-pilot-repo",
   "intakeSha256": "588a365c56e21f5ee7c732f331bc4a39e7325aca8c33f973e493801ffdbe7368",
-  "candidateSha256": "7f070112b0941c6366f48ba106775b05bca574174831e65c1546e8ef70caab40",
+  "candidateSha256": "69d6f90a7368aa9c200ba566de4872c582cd0f6c7ccf88b64789a51f262d101f",
   "contractSha256": "d95008a36db71a2b9e7363aaf0132aa36d47d4b746f99d9574ec72f63ca93238",
   "modelChecksPassed": true,
   "independentReview": {
-    "candidateSha256": "7f070112b0941c6366f48ba106775b05bca574174831e65c1546e8ef70caab40",
+    "candidateSha256": "69d6f90a7368aa9c200ba566de4872c582cd0f6c7ccf88b64789a51f262d101f",
     "verdict": "APPROVE",
     "findings": []
   },
@@ -15,8 +15,8 @@
       "model": "nvidia/nemotron-3.5-super-vl:free",
       "usage": {
         "prompt_tokens": 130,
-        "completion_tokens": 647,
-        "total_tokens": 777,
+        "completion_tokens": 473,
+        "total_tokens": 603,
         "cost": 0,
         "is_byok": false,
         "prompt_tokens_details": {
@@ -31,7 +31,7 @@
           "upstream_inference_completions_cost": 0
         },
         "completion_tokens_details": {
-          "reasoning_tokens": 535,
+          "reasoning_tokens": 362,
           "image_tokens": 0,
           "audio_tokens": 0
         }
@@ -45,9 +45,9 @@
     {
       "model": "baidu/ernie-5.5-flash-preview:free",
       "usage": {
-        "prompt_tokens": 279,
-        "completion_tokens": 508,
-        "total_tokens": 787,
+        "prompt_tokens": 282,
+        "completion_tokens": 751,
+        "total_tokens": 1033,
         "cost": 0,
         "is_byok": false,
         "prompt_tokens_details": {
@@ -62,7 +62,7 @@
           "upstream_inference_completions_cost": 0
         },
         "completion_tokens_details": {
-          "reasoning_tokens": 448,
+          "reasoning_tokens": 683,
           "image_tokens": 0,
           "audio_tokens": 0
         }

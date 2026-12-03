@@ -9,6 +9,7 @@ let waitDeadline;
 let featureRun;
 let featureTimer;
 let featureGeneration = 0;
+let featureLookupUntil = 0;
 
 async function refreshFeature() {
   const generation = featureGeneration;
@@ -24,7 +25,18 @@ async function refreshFeature() {
     find("feature-status").textContent = run.status !== "completed" ? `AI Org intake #${run.id} · ${run.status}` :
       run.conclusion === "success" ? "AI Org recorded the request. Discovery and implementation are pending." :
         `AI Org intake ended with status ${run.conclusion || "unknown"}.`;
-    if (run.status !== "completed") featureTimer = setTimeout(refreshFeature, 8000);
+    const pilotLink = find("feature-pilot-evidence");
+    pilotLink.hidden = !run.pilot;
+    if (run.pilot) {
+      pilotLink.href = run.pilot.url;
+      find("feature-status").textContent = run.pilot.status !== "completed" ? `AI Org pilot #${run.pilot.id} · ${run.pilot.status}` :
+        run.pilot.conclusion === "success" ? "AI Org verified the approved reminder preset. The reviewed preview is available above." :
+          `AI Org pilot ended with status ${run.pilot.conclusion || "unknown"}. Open the evidence for details.`;
+    }
+    const lookingForPilot = run.conclusion === "success" && !run.pilot && Date.now() < featureLookupUntil;
+    if (run.status !== "completed" || lookingForPilot || (run.pilot && run.pilot.status !== "completed")) {
+      featureTimer = setTimeout(refreshFeature, 8000);
+    }
   } catch (error) {
     if (generation === featureGeneration && id === featureRun) {
       find("feature-status").textContent = error.message;
@@ -44,6 +56,7 @@ find("feature-form").addEventListener("submit", async event => {
   clearTimeout(featureTimer);
   find("feature-refresh").hidden = true;
   find("feature-evidence").hidden = true;
+  find("feature-pilot-evidence").hidden = true;
   find("feature-status").textContent = "Sending the request to AI Org…";
   try {
     const result = await api("/api/features", {
@@ -52,6 +65,7 @@ find("feature-form").addEventListener("submit", async event => {
       body: JSON.stringify({ idea: input.value }),
     });
     featureRun = result.id;
+    featureLookupUntil = Date.now() + 90000;
     sessionStorage.setItem("studio.featureRun", String(result.id));
     input.value = "";
     find("feature-evidence").href = result.url;
@@ -81,6 +95,7 @@ async function refresh() {
       const saved = sessionStorage.getItem("studio.featureRun");
       if (/^[1-9]\d{0,15}$/.test(saved || "")) {
         featureRun = Number(saved);
+        featureLookupUntil = Date.now() + 90000;
         find("feature-refresh").hidden = false;
         void refreshFeature();
       }
