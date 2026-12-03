@@ -91,6 +91,7 @@
   let pendingId = null;
   let products = [];
   let executionEnabled = false;
+  let receiptRecoveryEnabled = false;
   let executionReason = "";
   let dispatchProductIds = new Set();
   let submissionInFlight = false;
@@ -99,6 +100,8 @@
     submit.disabled = submissionInFlight || !selectionCanDispatch();
     save.disabled = submissionInFlight || !products.length;
     product.disabled = submissionInFlight || !products.length;
+    title.disabled = submissionInFlight;
+    description.disabled = submissionInFlight;
     notice.textContent = selectionCanDispatch()
       ? "Your idea will go to Maya first. AI Org begins engineering only after you approve the feature contract."
       : "You can save an idea draft now. Maya dispatch is paused: " +
@@ -119,6 +122,23 @@
     a.rel = "noopener noreferrer";
     a.textContent = label;
     return a;
+  }
+
+  const CONSUMED_DRAFT_KEY = DRAFT_KEY + ".consumed-source";
+  function consumedDraftIds() {
+    try {
+      const ids = JSON.parse(localStorage.getItem(CONSUMED_DRAFT_KEY) || "[]");
+      return new Set(Array.isArray(ids) ? ids.filter(id => typeof id === "string") : []);
+    } catch { return new Set(); }
+  }
+  function rememberConsumedDraft(id) {
+    if (!id) return true;
+    try {
+      const ids = consumedDraftIds();
+      ids.add(id);
+      localStorage.setItem(CONSUMED_DRAFT_KEY, JSON.stringify([...ids]));
+      return true;
+    } catch { return false; }
   }
 
   function browserDrafts() {
@@ -189,6 +209,21 @@
       saved.title?.trim() === draft.title.trim() && saved.description?.trim() === draft.description.trim();
   }
 
+  async function receiptAction(action, fields) {
+    const response = await fetch("/api/founder-inbox", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action, ...fields }),
+    });
+    if (!response.ok) return null;
+    return response.json();
+  }
+
+  function validReservation(value) {
+    return typeof value?.requestId === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(value.requestId) &&
+      typeof value.ticket === "string" && value.ticket.length <= 1024 && /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]{43}$/.test(value.ticket);
+  }
+
   function renderTask(task) {
     const item = document.createElement("article");
     item.style.cssText = "padding:12px 0;border-bottom:1px solid #999";
@@ -198,11 +233,13 @@
 
     const details = document.createElement("p");
     details.textContent = [
-      task.status === "receipt-unknown" ? "Submission not confirmed" : (task.status || "queued"),
+      task.status === "receipt-unknown" ? "Submission not confirmed" :
+        (task.status === "receipt-confirmed" ? "Existing issue verified" : (task.status || "queued")),
       task.product || "Unassigned product",
       task.repository || "No repository",
       task.status === "receipt-unknown" ? "Maya may already have received this idea" :
-        (!task.githubIssueNumber ? "Not sent to Maya" : "Discovery owner: Maya (execution verified separately)"),
+        (task.status === "receipt-confirmed" ? "GitHub receipt only" :
+          (!task.githubIssueNumber ? "Not sent to Maya" : "Discovery owner: Maya (execution verified separately)")),
       "Engine policy: " + (task.engine || task.enginePolicy || "free-only"),
       task.executionVerified ? "Execution verified" : "Delivery not yet verified"
     ].join(" · ");
@@ -218,9 +255,28 @@
         check.disabled = true;
         try {
           const resolved = await refresh();
-          status.textContent = resolved.has(task.requestId)
-            ? "Studio found the existing AI Org issue. Open its Maya conversation below."
-            : "Studio still has no confirmed issue for this request. The idea is saved here; do not submit it again.";
+          if (resolved.has(task.requestId)) {
+            status.textContent = "Studio found the existing AI Org issue. Open its Maya conversation below.";
+            return;
+          }
+          if (receiptRecoveryEnabled && task.receiptTicket) {
+            const result = await receiptAction("recover-receipt", {
+              requestId: task.requestId, productId: task.productId, ticket: task.receiptTicket
+            });
+            const found = { ...task, status: "receipt-confirmed",
+              githubIssueNumber: result?.issueNumber, githubIssueUrl: result?.issueUrl, executionVerified: false };
+            if (result?.state === "confirmed" && hasCanonicalIssue(found, task)) {
+              if (saveBrowserDraft(found)) {
+                await refresh();
+                status.textContent = "Existing GitHub issue verified. This does not verify that Maya ran.";
+              } else {
+                status.textContent = "Existing GitHub issue verified for this view. The browser could not retain the link.";
+                status.append(" ", makeLink(found.githubIssueUrl, "Open canonical GitHub issue"));
+              }
+              return;
+            }
+          }
+          status.textContent = "Studio still has no confirmed issue for this request. The idea is saved here; do not submit it again.";
         } catch {
           status.textContent = "Studio could not check the request. Your browser backup is still saved.";
         } finally {
@@ -241,6 +297,10 @@
       reuse.type = "button";
       reuse.textContent = "Reuse draft";
       reuse.onclick = () => {
+        if (consumedDraftIds().has(task.requestId)) {
+          status.textContent = "This draft already has a confirmed submission. Reopen Founder Inbox.";
+          return;
+        }
         if (products.some(entry => entry.id === task.productId)) product.value = task.productId;
         updateDispatchControls();
         title.value = task.title || "";
@@ -257,7 +317,9 @@
       item.append(reuse);
     }
 
-    if (task.githubIssueUrl && task.githubIssueNumber) {
+    if (task.status === "receipt-confirmed" && hasCanonicalIssue(task, task)) {
+      item.append(makeLink(task.githubIssueUrl, "Open canonical GitHub issue"));
+    } else if (task.githubIssueUrl && task.githubIssueNumber) {
       const openConversation = document.createElement("button");
       openConversation.type = "button";
       openConversation.textContent = "Open Maya conversation";
@@ -301,23 +363,37 @@
     if (!response.ok) throw new Error("Could not load Founder Inbox.");
 
     const data = await response.json();
+    receiptRecoveryEnabled = data.receiptRecoveryEnabled === true;
     renderProducts(data.products, data.executionEnabled, data.dispatchProductIds, data.executionReason);
 
     tasks.replaceChildren(tasksHeading);
     const serverTasks = Array.isArray(data.tasks) ? data.tasks : [];
     const combined = new Map(serverTasks.map(task => [task.requestId, task]));
     const resolved = new Set();
-    for (const draft of browserDrafts()) {
+    const savedDrafts = browserDrafts();
+    const shadows = consumedDraftIds();
+    for (const saved of savedDrafts) {
+      if (["receipt-unknown", "receipt-confirmed"].includes(saved.status) && saved.sourceDraftId) shadows.add(saved.sourceDraftId);
+    }
+    for (const id of shadows) if (combined.get(id)?.status === "draft") combined.delete(id);
+    for (const draft of savedDrafts) {
+      if (shadows.has(draft.requestId) && draft.status === "draft") {
+        if (combined.get(draft.requestId)?.status === "draft") combined.delete(draft.requestId);
+        continue;
+      }
       const serverTask = combined.get(draft.requestId);
-      if (draft.status === "receipt-unknown" && hasCanonicalIssue(serverTask, draft)) {
-        removeBrowserDraft(draft.requestId);
+      if (["receipt-unknown", "receipt-confirmed"].includes(draft.status) && hasCanonicalIssue(serverTask, draft)) {
+        if (rememberConsumedDraft(draft.sourceDraftId)) {
+          if (draft.sourceDraftId && draft.sourceDraftId !== draft.requestId) removeBrowserDraft(draft.sourceDraftId);
+          removeBrowserDraft(draft.requestId);
+        }
         resolved.add(draft.requestId);
         continue;
       }
-      if (!serverTask || draft.status === "receipt-unknown") {
+      if (!serverTask || ["receipt-unknown", "receipt-confirmed"].includes(draft.status)) {
         combined.set(draft.requestId, {
           ...draft,
-          status: draft.status === "receipt-unknown" ? "receipt-unknown" : "draft",
+          status: ["receipt-unknown", "receipt-confirmed"].includes(draft.status) ? draft.status : "draft",
           product: draft.product || products.find(item => item.id === draft.productId)?.name || "Unassigned product",
           repository: draft.repository || products.find(item => item.id === draft.productId)?.repo || null
         });
@@ -552,7 +628,7 @@
     }
     pendingId ||= crypto.randomUUID();
 
-    const draft = {
+    let draft = {
       requestId: pendingId,
       productId: product.value,
       product: selectedProduct.name,
@@ -562,28 +638,49 @@
       status: draftOnly ? "draft" : "receipt-unknown",
       createdAt: new Date().toISOString()
     };
-    if (browserDrafts().some(saved => saved.status === "receipt-unknown" && sameIdea(saved, draft))) {
-      status.textContent = "An earlier submission of this idea is still unconfirmed. Check its existing request instead of submitting it again.";
+    const earlier = browserDrafts().find(saved => ["receipt-unknown", "receipt-confirmed"].includes(saved.status) && sameIdea(saved, draft));
+    if (earlier) {
+      status.textContent = earlier.status === "receipt-unknown"
+        ? "An earlier submission of this idea is still unconfirmed. Check its existing request instead of submitting it again."
+        : "An existing GitHub issue was already verified for this idea. Open it instead of submitting again.";
       return;
     }
-    const browserSaved = saveBrowserDraft(draft);
-    if (!draftOnly && !browserSaved) {
-      status.textContent = "Studio could not save a browser backup, so it did not send the idea. Keep this draft or enable browser storage before sending.";
-      return;
-    }
+    let browserSaved = false;
+    let dispatchAttempted = false;
     submissionInFlight = true;
     updateDispatchControls();
 
     try {
+      if (!draftOnly && receiptRecoveryEnabled) {
+        const existing = reusedDraft?.receiptTicket ? { requestId: reusedDraft.requestId, ticket: reusedDraft.receiptTicket } : null;
+        if (!saveBrowserDraft({ ...draft, status: "draft", ...(existing ? { receiptTicket: existing.ticket } : {}) })) {
+          status.textContent = "Studio could not save a browser backup, so it did not send the idea. Keep this draft or enable browser storage before sending.";
+          return;
+        }
+        const reserved = existing || await receiptAction("reserve-recovery", { productId: draft.productId });
+        if (!validReservation(reserved)) {
+          status.textContent = "Studio could not reserve a recovery request. Your idea is saved as a draft and was not sent.";
+          return;
+        }
+        const sourceDraftId = existing ? reusedDraft?.sourceDraftId : draft.requestId;
+        draft = { ...draft, requestId: reserved.requestId, receiptTicket: reserved.ticket, sourceDraftId };
+      }
+      browserSaved = saveBrowserDraft(draft);
+      if (!draftOnly && !browserSaved) {
+        status.textContent = "Studio could not save a browser backup, so it did not send the idea. Keep this draft or enable browser storage before sending.";
+        return;
+      }
+      dispatchAttempted = !draftOnly;
       const response = await fetch("/api/founder-inbox", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          requestId: pendingId,
-          productId: product.value,
-          title: title.value,
-          description: description.value,
-          ...(draftOnly ? { draftOnly: true } : {})
+          requestId: draft.requestId,
+          productId: draft.productId,
+          title: draft.title,
+          description: draft.description,
+          ...(draftOnly ? { draftOnly: true } : {}),
+          ...(draft.receiptTicket ? { ticket: draft.receiptTicket } : {})
         })
       });
       const result = await response.json();
@@ -591,7 +688,7 @@
         if (!draftOnly && response.status === 423 && result.receipt?.disposition === "not-dispatched" &&
           result.receipt.requestId === draft.requestId && result.receipt.productId === draft.productId) {
           saveBrowserDraft({ ...draft, status: "draft" });
-          status.textContent = "Maya did not receive this idea. It was kept as a draft. " + (result.message || "");
+          status.textContent = "Maya did not receive this idea on this attempt. It was kept as a draft. " + (result.message || "");
           try { await refresh(); } catch { /* keep the local draft and form */ }
           return;
         }
@@ -604,13 +701,16 @@
         throw new Error("Studio did not return a confirmed issue.");
       }
 
-      const completedId = pendingId;
+      const completedId = draft.requestId;
       pendingId = null;
       reusedDraft = null;
       title.value = "";
       description.value = "";
 
-      if (!draftOnly && hasCanonicalIssue(result.task, draft)) removeBrowserDraft(completedId);
+      if (!draftOnly && hasCanonicalIssue(result.task, draft) && rememberConsumedDraft(draft.sourceDraftId)) {
+        if (draft.sourceDraftId && draft.sourceDraftId !== completedId) removeBrowserDraft(draft.sourceDraftId);
+        removeBrowserDraft(completedId);
+      }
       if (!draftOnly && didNotDispatch) saveBrowserDraft({ ...draft, status: "draft" });
 
       const confirmation = draftOnly
@@ -634,6 +734,8 @@
     } catch (error) {
       if (draftOnly) {
         status.textContent = error.message + (browserSaved ? " Your browser backup is still saved." : "") + " Retrying this draft save will reuse the same request ID.";
+      } else if (!dispatchAttempted) {
+        status.textContent = "Studio could not reserve a recovery request. Your idea was not sent.";
       } else {
         pendingId = null;
         reusedDraft = null;

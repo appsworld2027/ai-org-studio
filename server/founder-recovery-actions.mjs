@@ -43,14 +43,14 @@ export function createFounderRecoveryActions({ key, issuerId, currentFounder, gi
     return true;
   }
 
-  return async function handle(req, input, resolveProduct) {
+  async function handle(req, input, resolveProduct, verifySubmission = false) {
     const founder = currentFounder(req);
     if (!okId(founder?.id)) return { status: 403, data: unknown };
     if (!allow(founder.id)) return { status: 429, data: unknown };
     const productId = input?.productId;
     if (typeof productId !== "string" || !/^[a-z0-9-]{1,60}$/.test(productId)) return { status: 400, data: unknown };
-    if (!["reserve-recovery", "recover-receipt"].includes(input.action)) return { status: 400, data: unknown };
-    if (input.action === "recover-receipt" && (typeof input.ticket !== "string" || input.ticket.length > 1024 ||
+    if (!verifySubmission && !["reserve-recovery", "recover-receipt"].includes(input.action)) return { status: 400, data: unknown };
+    if ((verifySubmission || input.action === "recover-receipt") && (typeof input.ticket !== "string" || input.ticket.length > 1024 ||
       typeof input.requestId !== "string" || input.requestId.length !== 36)) return { status: 400, data: unknown };
 
     try {
@@ -63,6 +63,11 @@ export function createFounderRecoveryActions({ key, issuerId, currentFounder, gi
         String(current.full_name).toLowerCase() !== repository) return { status: 403, data: unknown };
 
       const context = { founderId: founder.id, issuerId, repositoryId: current.id, repository, productId };
+      if (verifySubmission) {
+        const valid = recovery.verifyTicket(input.ticket, { ...context, requestId: input.requestId });
+        if (!valid || (await git("user"))?.id !== issuerId) return { status: 403, data: unknown };
+        return { status: 200, data: { verified: true } };
+      }
       if (input.action === "reserve-recovery") {
         // A real reservation never signs a client-chosen request ID. Verify
         // the issue writer from the same GitHub context as the dispatch adapter.
@@ -77,5 +82,8 @@ export function createFounderRecoveryActions({ key, issuerId, currentFounder, gi
     } catch {
       return { status: 503, data: unknown };
     }
-  };
+  }
+  handle.verifySubmission = async (req, input, resolveProduct) =>
+    (await handle(req, input, resolveProduct, true)).data.verified === true;
+  return handle;
 }

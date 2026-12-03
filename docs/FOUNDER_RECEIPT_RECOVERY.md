@@ -26,7 +26,14 @@ repository, current issuer for reservation, bounded complete GitHub read evidenc
 and a per-founder request limit are checked. Recovery does not write GitHub or
 replace Studio's inbox or approval records.
 
-The browser does not yet use the reservation. Before enabling in staging, wire
-reservation and backup before dispatch, preserve the request ID, enforce its
-binding on the submit path, then run the signed-in browser across a simulated
-restart. The synthetic HTTP suite exercises the route contracts, not hosted setup.
+With recovery enabled, Studio requests a reservation and saves the signed ticket
+with the browser backup before submitting an idea. The HTTP handler verifies that
+ticket against the signed-in founder and the current product, repository and
+issue issuer before any inbox write or dispatch. A browser-only recovery shows
+the verified GitHub link without reporting a restored Studio conversation or
+worker execution. Without the flag, existing draft and dispatch behavior remains.
+
+Before enabling in staging, verify its dedicated settings and test the signed-in
+browser across a simulated restart. The synthetic HTTP and browser suites exercise
+the route contracts but do not prove hosted setup. A ticket is not a globally
+atomic consumption lock; do not assume exactly-once across browsers or restarts.

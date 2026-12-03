@@ -739,6 +739,104 @@ try {
     }
   });
 
+  await check("ST-46", "recovery mode reserves a stable request and recovers a GitHub link without resending", async () => {
+    const isolated = await browser.newContext();
+    const founder = await isolated.newPage();
+    const fixture = { id: "signed-recovery", name: "Signed fixture", repo: "example/signed-fixture" };
+    const reservation = { requestId: "5796b2b9-46fa-4698-9503-9036116d10ae", ticket: "fixture." + "a".repeat(43) };
+    const requests = [];
+    let wrongRepository = true;
+    try {
+      await isolated.route("**/api/founder-inbox", async route => {
+        if (route.request().method() !== "POST") {
+          return route.fulfill({ json: { tasks: [], products: [fixture], executionEnabled: true,
+            dispatchProductIds: [fixture.id], receiptRecoveryEnabled: true } });
+        }
+        const data = route.request().postDataJSON();
+        requests.push(data);
+        if (data.action === "reserve-recovery") return route.fulfill({ status: 201, json: reservation });
+        if (data.action === "recover-receipt") return route.fulfill({ json: {
+          state: "confirmed", issueNumber: 42,
+          issueUrl: "https://github.com/" + (wrongRepository ? "example/other" : fixture.repo) + "/issues/42",
+          executionVerified: false,
+        } });
+        // Simulate an HTTP response lost after the request and an inbox reset.
+        return route.abort();
+      });
+      await founder.goto(base + "/?k=" + TOKEN);
+      const open = () => founder.locator("#startFounderIdea").click();
+      await open();
+      await founder.locator('option[value="signed-recovery"]').waitFor({ state: "attached" });
+      await founder.getByLabel("Idea or problem").fill("Preserve the exact fixture");
+      await founder.getByLabel("Context and desired outcome").fill("Synthetic background to recover.");
+      await founder.getByRole("button", { name: "Start Maya discovery" }).click();
+      await founder.getByText(/Submission not confirmed\. Your browser backup is saved/i).waitFor();
+      assert(requests.length === 2 && requests[0].action === "reserve-recovery", "reserve once before dispatch");
+      assert(requests[1].requestId === reservation.requestId && requests[1].ticket === reservation.ticket, "submit the reserved binding");
+      // The private signed ticket is not in rendered text.
+      assert(!(await founder.locator("body").innerText()).includes(reservation.ticket), "do not render the recovery proof");
+      await founder.reload();
+      await open();
+      const card = founder.locator("article").filter({ hasText: "Preserve the exact fixture" });
+      await card.getByRole("button", { name: "Check submission status" }).click();
+      await founder.getByText(/Studio still has no confirmed issue/i).waitFor();
+      assert(await card.getByRole("link", { name: "Open canonical GitHub issue" }).count() === 0, "wrong repository must not link");
+      wrongRepository = false;
+      await card.getByRole("button", { name: "Check submission status" }).click();
+      await card.getByRole("link", { name: "Open canonical GitHub issue" }).waitFor();
+      assert(requests.every((r, index) => index < 2 || r.action === "recover-receipt"), "recovery only uses lookup, never another dispatch");
+      assert(requests[3].requestId === reservation.requestId && requests[3].ticket === reservation.ticket, "lookup uses the original proof");
+      await founder.reload();
+      await open();
+      await card.getByRole("link", { name: "Open canonical GitHub issue" }).waitFor();
+      assert(await card.getByRole("button", { name: "Open Maya conversation" }).count() === 0, "a link is not a restored Studio conversation");
+    } finally {
+      await isolated.close();
+    }
+  });
+
+  await check("ST-47", "a submitted server draft cannot reappear as reusable after reload", async () => {
+    const isolated = await browser.newContext();
+    const founder = await isolated.newPage();
+    const fixture = { id: "saved-recovery", name: "Saved fixture", repo: "example/saved-fixture" };
+    const original = { requestId: "original-server-draft", status: "draft", productId: fixture.id,
+      product: fixture.name, repository: fixture.repo, title: "Already saved idea", description: "Synthetic saved draft." };
+    const reservation = { requestId: "5796b2b9-46fa-4698-9503-9036116d10ae", ticket: "fixture." + "a".repeat(43) };
+    const live = { ...original, requestId: reservation.requestId, status: "submitted",
+      githubIssueNumber: 59, githubIssueUrl: "https://github.com/" + fixture.repo + "/issues/59" };
+    let submissions = 0;
+    try {
+      await isolated.route("**/api/founder-inbox**", async route => {
+        const method = route.request().method();
+        if (method === "GET") {
+          const requestId = new URL(route.request().url()).searchParams.get("requestId");
+          if (requestId) return route.fulfill({ json: { task: live, issue: { number: 59 }, comments: [] } });
+          return route.fulfill({ json: { tasks: submissions ? [original, live] : [original], products: [fixture],
+            executionEnabled: true, dispatchProductIds: [fixture.id], receiptRecoveryEnabled: true } });
+        }
+        const data = route.request().postDataJSON();
+        if (data.action === "reserve-recovery") return route.fulfill({ status: 201, json: reservation });
+        submissions++;
+        return route.fulfill({ status: 201, json: { task: live } });
+      });
+      await founder.goto(base + "/?k=" + TOKEN);
+      const open = () => founder.locator("#startFounderIdea").click();
+      await open();
+      await founder.getByRole("button", { name: "Reuse draft" }).click();
+      await founder.getByRole("button", { name: "Start Maya discovery" }).click();
+      await founder.waitForFunction(() => localStorage.getItem("ai-org-studio.maya-drafts.v1.consumed-source")?.includes("original-server-draft"));
+      for (let n = 0; n < 2; n++) {
+        await founder.reload();
+        await open();
+        await founder.getByRole("link", { name: "Open AI Org issue #59" }).waitFor();
+        assert(await founder.getByRole("button", { name: "Reuse draft" }).count() === 0, "old server draft is not reusable");
+      }
+      assert(submissions === 1, "the original draft was submitted only once");
+    } finally {
+      await isolated.close();
+    }
+  });
+
   await check("ST-14", "keyboard: tabs reachable with arrow keys, visible focus", async () => {
     await page.focus("#tab-garage"); await page.keyboard.press("ArrowRight");
     assert((await page.getAttribute("#tab-app", "aria-selected")) === "true", "arrow moves to next tab");

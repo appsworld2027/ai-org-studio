@@ -5,7 +5,7 @@ import { Readable } from "node:stream";
 import { createFounderRecoveryActions, parseRecoveryIssuePage } from "../server/founder-recovery-actions.mjs";
 import { handleFounderInbox } from "../server/founder-inbox-http.mjs";
 
-const plan = { id: "private-fixture", repo: "example/private-fixture" };
+const plan = { id: "private-fixture", name: "Private fixture", repo: "example/private-fixture" };
 const source = { private: true, full_name: plan.repo, id: 90 };
 const key = Buffer.alloc(32, 45); // synthetic only
 const instant = Date.parse("2026-12-03T05:45:00.013Z");
@@ -33,7 +33,7 @@ function fixture({ issues = [], repo = source, writer = issuerId } = {}) {
   return { receiptRecovery, reads };
 }
 
-async function http(fixture, body, user = founder) {
+async function http(fixture, body, user = founder, submitOptions = null) {
   const req = Readable.from([Buffer.from(JSON.stringify(body))]);
   req.method = "POST";
   req.headers = { "content-type": "application/json" };
@@ -43,11 +43,11 @@ async function http(fixture, body, user = founder) {
     writeHead: (status, h) => { out.status = status; out.headers = h; },
     end: json => { out.data = JSON.parse(json); },
   };
-  await handleFounderInbox(req, res, new Proxy({}, { get() { assert.fail("Recovery must not access or mutate the inbox"); } }), {
+  await handleFounderInbox(req, res, submitOptions?.inbox ?? new Proxy({}, { get() { assert.fail("Recovery must not access or mutate the inbox"); } }), {
     receiptRecovery: fixture?.receiptRecovery,
     resolveProduct: id => id === plan.id ? plan : null,
-    dispatch: () => assert.fail("Recovery must never dispatch"),
-    canDispatch: () => assert.fail("Recovery must not query any worker"),
+    dispatch: submitOptions?.dispatch ?? (() => assert.fail("Recovery must never dispatch")),
+    canDispatch: submitOptions?.canDispatch ?? (() => assert.fail("Recovery must not query any worker")),
   });
   assert.equal(out.headers["Cache-Control"], "no-store");
   return out;
@@ -94,4 +94,43 @@ test("blocks public sources, wrong writers, pagination ambiguity and excess requ
   const calls = limited.reads.length;
   assert.equal((await http(limited, body)).status, 429);
   assert.equal(limited.reads.length, calls);
+});
+
+
+test("enabled submission enforces the exact reservation before writing and never forwards the ticket", async () => {
+  const f = fixture();
+  const reserved = await http(f, { action: "reserve-recovery", productId: plan.id });
+  assert.equal(reserved.status, 201);
+  const writes = [];
+  const dispatches = [];
+  const opts = {
+    inbox: {
+      submit: task => { writes.push(task); return task; },
+      update: (requestId, patch) => ({ ...writes.find(task => task.requestId === requestId), ...patch }),
+    },
+    canDispatch: async () => ({ enabled: true, products: [plan] }),
+    dispatch: async data => {
+      dispatches.push(data);
+      return { status: "submitted", taskNumber: 9, taskUrl: "https://github.com/" + plan.repo + "/issues/9" };
+    },
+  };
+  const request = { requestId: reserved.data.requestId, productId: plan.id, title: "Synthetic", description: "Fixture" };
+  for (const [body, user] of [
+    [request, founder],
+    [{ ...request, ticket: reserved.data.ticket, requestId: "f17b553b-aa02-451b-8148-d92555777744" }, founder],
+    [{ ...request, ticket: reserved.data.ticket }, { id: 99 }]
+  ]) {
+    const rejected = await http(f, body, user, opts);
+    assert.equal(rejected.status, 423);
+    assert.equal(rejected.data.receipt.disposition, "not-dispatched");
+  }
+  assert.deepEqual(writes, []);
+  assert.deepEqual(dispatches, []);
+  const accepted = await http(f, { ...request, ticket: reserved.data.ticket }, founder, opts);
+  assert.equal(accepted.status, 201);
+  assert.equal(accepted.data.task.requestId, request.requestId);
+  assert.equal(writes.length, 1);
+  assert.equal(dispatches.length, 1);
+  assert.equal(writes[0].ticket, undefined);
+  assert.equal(dispatches[0].task.ticket, undefined);
 });
