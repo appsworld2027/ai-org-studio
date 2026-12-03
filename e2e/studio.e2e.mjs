@@ -599,6 +599,35 @@ try {
       }
     }
   });
+  await check("ST-42", "Start with Maya keeps ineligible products available for draft capture only", async () => {
+    const routePattern = "**/api/founder-inbox";
+    const route = async req => req.fulfill({ json: {
+      tasks: [], executionEnabled: true, dispatchProductIds: ["eligible"],
+      products: [
+        { id: "parent-plus", name: "Parent Plus", repo: "example/parent-plus" },
+        { id: "eligible", name: "Synthetic eligible", repo: "example/eligible" }
+      ]
+    } });
+    await page.route(routePattern, route);
+    const inbox = page.locator("#founder-inbox-dialog");
+    try {
+      await page.locator("#startFounderIdea").click();
+      const select = inbox.getByLabel("Product repository");
+      await inbox.locator('option[value="eligible"]').waitFor({ state: "attached" });
+      await select.selectOption("parent-plus");
+      const start = inbox.getByRole("button", { name: "Start Maya discovery" });
+      assert(await inbox.getByRole("button", { name: "Save idea draft" }).isEnabled(), "draft remains available");
+      assert(await start.isDisabled(), "ineligible selection cannot dispatch");
+      assert(await inbox.getByText(/the selected product is not eligible/i).isVisible(), "selection-specific explanation is visible");
+      await select.selectOption("eligible");
+      assert(await start.isEnabled(), "eligible selection can dispatch");
+      await select.selectOption("parent-plus");
+      assert(await start.isDisabled(), "switching back locks live dispatch");
+    } finally {
+      await page.unroute(routePattern, route);
+      if (await inbox.evaluate(el => el.open)) await inbox.getByRole("button", { name: "Close" }).click();
+    }
+  });
   await check("ST-14", "keyboard: tabs reachable with arrow keys, visible focus", async () => {
     await page.focus("#tab-garage"); await page.keyboard.press("ArrowRight");
     assert((await page.getAttribute("#tab-app", "aria-selected")) === "true", "arrow moves to next tab");
