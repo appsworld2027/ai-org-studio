@@ -11,6 +11,7 @@ const server = makeHostedTest({
     STUDIO_GITHUB_CLIENT_ID: "synthetic-client",
     STUDIO_GITHUB_CLIENT_SECRET: "synthetic-secret",
     STUDIO_SESSION_SECRET: secret,
+    STUDIO_GITHUB_USER_IDS: "352282836",
   },
 });
 server.listen(0, "127.0.0.1");
