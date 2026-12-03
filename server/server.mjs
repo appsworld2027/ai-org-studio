@@ -74,7 +74,7 @@ const garage = makeGarage({ dir: expand(process.env.STUDIO_GARAGE || "~/studio-g
 const connectors = makeConnectors({ dir: store.dir, root: resolve(dirname(fileURLToPath(import.meta.url)), ".."), log: (...a) => console.log(new Date().toISOString().slice(11, 19), ...a) });
 const settings = (() => { try { return JSON.parse(readFileSync(process.env.STUDIO_CONFIG || join(ROOT, "studio.config.json"), "utf8")); } catch { return {}; } })();
 const hosted = process.env.STUDIO_HOSTED_FULL === "true";
-const hostedEnv = { ...process.env, STUDIO_GITHUB_USER_IDS: "352282836" };
+const hostedEnv = { ...process.env };
 const hostedCompanion = hosted ? makeHostedTest({ env: hostedEnv }) : null;
 const hostedSignIn = hosted ? makeHostedSignIn({
   env: hostedEnv,
@@ -166,7 +166,8 @@ const receiptRecovery = (() => {
   // secret and the approved GitHub account ID used for issue creation.
   const encoded = process.env.STUDIO_RECOVERY_SIGNING_KEY || "";
   const issuer = process.env.STUDIO_RECOVERY_ISSUER_ID || "";
-  if (process.env.STUDIO_RECOVERY_ENABLED !== "true" || !hostedSignIn || !/^[A-Za-z0-9_-]{43}$/.test(encoded) || !/^[1-9][0-9]{0,15}$/.test(issuer)) return null;
+  if (process.env.STUDIO_RECOVERY_ENABLED !== "true" || hostedSignIn?.configured !== true ||
+      !/^[A-Za-z0-9_-]{43}$/.test(encoded) || !/^[1-9][0-9]{0,15}$/.test(issuer)) return null;
   const key = Buffer.from(encoded, "base64url");
   const issuerId = Number(issuer);
   if (key.length !== 32 || key.toString("base64url") !== encoded || !Number.isSafeInteger(issuerId)) return null;
@@ -635,6 +636,7 @@ if (req.method === "GET") {
       };
       return await handleFounderInbox(req, res, founderInbox, {
         receiptRecovery,
+        requireReceiptRecovery: hostedSignIn?.configured === true,
         observeTasks: observeRuntime,
         getConversation: (task) => github.getIssueConversation({
           repository: task.repository,

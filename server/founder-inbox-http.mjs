@@ -14,6 +14,10 @@ export async function handleFounderInbox(req, res, inbox, options = {}) {
   };
 
   const dispatchEnabled = typeof options.dispatch === "function";
+  const recoveryRequired = options.requireReceiptRecovery === true;
+  const recoveryAvailable = typeof options.receiptRecovery === "function" &&
+    typeof options.receiptRecovery.verifySubmission === "function";
+  const recoveryBlocker = "Hosted founder dispatch is paused until signed receipt recovery is configured.";
   async function decisionGate(task) {
     const fallback = "Could not verify private repository and free-only worker eligibility; founder commands are paused.";
     if (typeof options.canDispatch !== "function") return { enabled: false, reason: fallback };
@@ -75,7 +79,8 @@ export async function handleFounderInbox(req, res, inbox, options = {}) {
       catch { gate = { enabled: false, products: [], reason: "Could not verify repository privacy; dispatch is paused." }; }
     }
     const registered = options.products || gate?.products || [];
-    const dispatchProductIds = dispatchEnabled && gate?.enabled === true
+    const recoveryReady = !recoveryRequired || recoveryAvailable;
+    const dispatchProductIds = dispatchEnabled && gate?.enabled === true && recoveryReady
       ? registered.filter(product => includesProduct(gate.products, product.id, product.repo)).map(product => product.id)
       : [];
     const enabled = dispatchProductIds.length > 0;
@@ -83,14 +88,15 @@ export async function handleFounderInbox(req, res, inbox, options = {}) {
       tasks: options.observeTasks ? await options.observeTasks(inbox.list()) : inbox.list(),
       products: registered,
       dispatchProductIds,
-      receiptRecoveryEnabled: typeof options.receiptRecovery === "function",
+      receiptRecoveryEnabled: recoveryAvailable,
+      receiptRecoveryRequired: recoveryRequired,
       executionEnabled: enabled,
-      executionReason: enabled ? "" : (gate?.reason || (dispatchEnabled
+      executionReason: enabled ? "" : (!recoveryReady ? recoveryBlocker : (gate?.reason || (dispatchEnabled
         ? "Repository privacy could not be verified; dispatch is paused."
-        : "Founder requests are saved locally; AI Org dispatch is not connected.")),
+        : "Founder requests are saved locally; AI Org dispatch is not connected."))),
       message: enabled
         ? "Founder requests create a canonical AI Org issue; actual worker execution must be verified separately."
-        : (gate?.reason || "Founder requests are saved locally; AI Org dispatch is not connected.")
+        : (!recoveryReady ? recoveryBlocker : (gate?.reason || "Founder requests are saved locally; AI Org dispatch is not connected."))
     });
   }
 
@@ -217,6 +223,19 @@ export async function handleFounderInbox(req, res, inbox, options = {}) {
         task,
         executionEnabled: false,
         message: "Saved locally. AI Org dispatch is not connected."
+      });
+    }
+
+    if (recoveryRequired && !recoveryAvailable) {
+      return respond(423, {
+        error: "Hosted founder recovery is not configured.",
+        message: recoveryBlocker,
+        executionEnabled: false,
+        receipt: {
+          disposition: "not-dispatched",
+          requestId: typeof input?.requestId === "string" ? input.requestId : "",
+          productId: typeof input?.productId === "string" ? input.productId : ""
+        }
       });
     }
 
