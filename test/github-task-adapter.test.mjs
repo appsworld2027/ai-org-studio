@@ -305,7 +305,7 @@ function mayaConversationFixture({ login="appsworld2027", stage="ai:founder-deci
   const issue={
     number:44,title:"Improve registration",state:"open",html_url:url,
     body:"<!-- studio-request:"+requestId+" -->\nFeature slug: "+slug+"\n> synthetic",
-    labels:labels || [{name:stage}]
+    labels:labels || [{name:stage},{name:"engine:free"}]
   };
   const comments=givenComments || (ready ? [candidate(),receipt()] : [maker(8,"Maya is still exploring.")]);
   const run=async args=>{
@@ -374,8 +374,11 @@ test("readiness rejects simple markers, forged bot and candidate mismatch",async
 test("current branch head, exact request assignment, and unblocked unique stage are required",async()=>{
   for(const f of [
     mayaConversationFixture({refHead:revisedHead}),
-    mayaConversationFixture({labels:[{name:"ai:founder-decision"},{name:"ai:blocked"}]}),
-    mayaConversationFixture({labels:[{name:"ai:founder-decision"},{name:"ai:discovery"}]})
+    mayaConversationFixture({labels:[{name:"ai:founder-decision"},{name:"ai:blocked"},{name:"engine:free"}]}),
+    mayaConversationFixture({labels:[{name:"ai:founder-decision"},{name:"ai:discovery"},{name:"engine:free"}]}),
+    mayaConversationFixture({labels:[{name:"ai:founder-decision"},{name:"engine:paid"}]}),
+    mayaConversationFixture({labels:[{name:"ai:founder-decision"}]}),
+    mayaConversationFixture({labels:[{name:"ai:founder-decision"},{name:"engine:free"},{name:"engine:paid"}]})
   ]){
     assert.equal((await f.adapter.getIssueConversation(conversationRequest)).canReply,false);
     await assert.rejects(f.adapter.addIssueComment(command()));

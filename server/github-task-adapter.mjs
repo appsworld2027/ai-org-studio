@@ -159,8 +159,10 @@ export function createGithubTaskAdapter({ run = runGh, allowedRepositories = [],
           ref.object?.type === "commit" && ref.object.sha === receipt.head;
       } catch { /* missing branch or permission: remain read-only */ }
     }
+    const engineLabels = labels.filter(label => label.startsWith("engine:"));
+    const exactFreeEngine = engineLabels.length === 1 && engineLabels[0] === "engine:free";
     const approvalReady = issue.state === "open" && stage === "ai:founder-decision" &&
-      !labels.includes("ai:blocked") && currentHeadVerified && !pendingDecision;
+      exactFreeEngine && !labels.includes("ai:blocked") && currentHeadVerified && !pendingDecision;
     let actor = null;
     try { actor = await currentActor(); } catch { /* read-only conversation remains available */ }
     const actorAllowed = Boolean(actor && allowedLogins.has(actor.login.toLowerCase()));
@@ -175,6 +177,8 @@ export function createGithubTaskAdapter({ run = runGh, allowedRepositories = [],
     const canReply = approvalReady && actorAllowed && founderPermission;
     const replyDisabledReason = labels.includes("ai:blocked")
       ? "AI Org has blocked this issue. A founder decision is not available."
+      : !exactFreeEngine
+      ? "A unique free-only engine label is not verified; founder commands are disabled."
       : pendingDecision
       ? "A founder decision is already posted; wait for AI Org to reconcile it."
       : !approvalReady
