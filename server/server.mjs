@@ -611,13 +611,25 @@ if (req.method === "GET") {
         observeTasks: observeRuntime,
         getConversation: (task) => github.getIssueConversation({
           repository: task.repository,
-          issueNumber: task.githubIssueNumber
-        }),
-        reply: (task, body) => github.addIssueComment({
-          repository: task.repository,
           issueNumber: task.githubIssueNumber,
-          body
+          requestId: task.requestId
         }),
+        reply: async (task, body, decisionVersion) => {
+          const product = allowedProducts.find(p => p.id === task.productId &&
+            String(p.repo || "").toLowerCase() === String(task.repository || "").toLowerCase());
+          if (!product) throw new Error("Founder decision target is not an allowlisted product.");
+          const worker = await workerAvailability(product);
+          if (!worker.eligible) throw new Error(worker.reason || "Verified zero-charge worker eligibility is required.");
+          const repositoryInfo = await github.getRepository({ repository: product.repo });
+          if (repositoryInfo?.private !== true) throw new Error("External product-caller policy requires a verified private repository.");
+          return github.addIssueComment({
+            repository: product.repo,
+            issueNumber: task.githubIssueNumber,
+            requestId: task.requestId,
+            body,
+            decisionVersion
+          });
+        },
         products: allowedProducts.map((p) => ({ id: p.id, name: p.name, repo: p.repo })),
         canDispatch,
         resolveProduct: (id) => {

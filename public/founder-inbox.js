@@ -92,6 +92,9 @@
   let products = [];
   let executionEnabled = false;
   let currentTask = null;
+  let reusedDraft = null;
+  let conversationGeneration = 0;
+  let commandInFlight = false;
 
   function makeLink(url, label) {
     const a = document.createElement("a");
@@ -115,7 +118,7 @@
     try {
       const items = browserDrafts().filter(item => item.requestId !== draft.requestId);
       items.unshift(draft);
-      localStorage.setItem(DRAFT_KEY, JSON.stringify(items.slice(0, 30)));
+      localStorage.setItem(DRAFT_KEY, JSON.stringify(items));
       return true;
     } catch {
       return false;
@@ -169,7 +172,7 @@
       task.status || "queued",
       task.product || "Unassigned product",
       task.repository || "No repository",
-      task.status === "draft" ? "Maya has not received this idea" : "First touchpoint: Maya",
+      !task.githubIssueNumber ? "Not sent to Maya" : "Discovery owner: Maya (execution verified separately)",
       "Engine policy: " + (task.engine || task.enginePolicy || "free-only"),
       task.executionVerified ? "Execution verified" : "Delivery not yet verified"
     ].join(" · ");
@@ -183,11 +186,13 @@
         if (products.some(entry => entry.id === task.productId)) product.value = task.productId;
         title.value = task.title || "";
         description.value = task.description || "";
-        pendingId = null;
+        pendingId = task.requestId;
+        reusedDraft = task;
         form.hidden = false;
         conversation.hidden = true;
         tasks.hidden = false;
         heading.textContent = "Start with Maya";
+        status.textContent = "This draft is ready to reuse. Editing it creates a new draft and preserves the original.";
         description.focus();
       };
       item.append(reuse);
@@ -244,6 +249,7 @@
       : "You can save an idea draft now. Maya dispatch is paused: " +
         (data.executionReason || "the canonical AI Org worker is not currently eligible.") +
         " No agent has received a saved draft.";
+    notice.textContent += " Saved drafts are backed up in this browser; avoid secrets or using a shared browser.";
 
     tasks.replaceChildren(tasksHeading);
     const serverTasks = Array.isArray(data.tasks) ? data.tasks : [];
@@ -260,6 +266,8 @@
   }
 
   function showInbox() {
+    ++conversationGeneration;
+    currentTask = null;
     heading.textContent = "Start with Maya";
     form.hidden = false;
     tasks.hidden = false;
@@ -279,8 +287,8 @@
     card.style.cssText = "padding:12px;margin:8px 0;border:1px solid #999;border-radius:8px;white-space:pre-wrap";
 
     const label = document.createElement("strong");
-    const looksLikeMaya = /^#{1,3}\s*Maya\b/i.test(cleanBody) || /Maya\s*[—-]\s*AI Product Manager/i.test(cleanBody);
-    label.textContent = isFounder ? "You" : (looksLikeMaya ? "Maya · AI Org" : String(author || "AI Org"));
+    // Attribute each comment to its recorded GitHub author, not its self-claimed role.
+    label.textContent = String(author || "Unknown GitHub author") + (isFounder ? " · Studio GitHub identity" : (authorType === "Bot" ? " · GitHub bot" : ""));
     const message = document.createElement("p");
     message.textContent = cleanBody;
     card.append(label, message);
@@ -294,25 +302,38 @@
     conversation.append(card);
   }
 
-  async function sendConversationAction(action, message = "") {
-    if (!currentTask) return;
+  async function sendConversationAction(action, decisionVersion, message = "") {
+    if (!currentTask || !decisionVersion || commandInFlight) return;
+    const task = currentTask;
+    const generation = conversationGeneration;
+    commandInFlight = true;
     const resultStatus = document.createElement("p");
     resultStatus.setAttribute("role", "status");
-    resultStatus.textContent = action === "approve" ? "Sending your approval to Maya…" : "Sending your requested changes to Maya…";
+    resultStatus.textContent = "Posting your command to the canonical AI Org issue…";
     conversation.append(resultStatus);
 
-    const response = await fetch("/api/founder-inbox", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ action, requestId: currentTask.requestId, message })
-    });
-    const result = await response.json();
-    if (!response.ok) throw new Error(result.message || result.error || "Could not send your message to Maya.");
-    resultStatus.textContent = result.message || "Sent.";
-    await openMayaConversation(currentTask, resultStatus);
+    try {
+      const response = await fetch("/api/founder-inbox", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action, requestId: task.requestId, decisionVersion, message })
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.message || result.error || "Command receipt could not be verified.");
+      resultStatus.textContent = result.message || "GitHub comment posted. Controller acceptance and execution are unverified.";
+    } catch (error) {
+      resultStatus.setAttribute("role", "alert");
+      resultStatus.textContent = error.message + " Check the canonical issue before repeating the command.";
+    } finally {
+      commandInFlight = false;
+      if (generation === conversationGeneration && currentTask?.requestId === task.requestId) {
+        await openMayaConversation(task, resultStatus);
+      }
+    }
   }
 
   async function openMayaConversation(task, keepStatus = null) {
+    const generation = ++conversationGeneration;
     currentTask = task;
     heading.textContent = "Maya conversation";
     form.hidden = true;
@@ -345,6 +366,7 @@
     try {
       const response = await fetch("/api/founder-inbox?requestId=" + encodeURIComponent(task.requestId), { cache: "no-store" });
       const data = await response.json();
+      if (generation !== conversationGeneration) return;
       if (!response.ok) throw new Error(data.message || data.error || "Could not load Maya conversation.");
 
       conversation.replaceChildren(toolbar);
@@ -369,7 +391,7 @@
       if (data.approvalReady) {
         stageMessage.textContent = "Maya has prepared a feature contract. Review the discussion, request changes if needed, or approve the agreed scope.";
       } else if (data.stage === "ai:discovery") {
-        stageMessage.textContent = "Maya is working through discovery. Her questions and proposal will appear here when she comments.";
+        stageMessage.textContent = "Discovery is assigned to Maya. Worker execution is not established by this stage alone; verified issue updates will appear here.";
       } else if (data.stage === "ai:founder-decision") {
         stageMessage.textContent = data.replyDisabledReason || "The founder-decision stage is active, but the feature contract is not yet verifiably ready. Actions remain disabled.";
       } else if (data.issue?.state === "closed") {
@@ -384,7 +406,7 @@
       const comments = Array.isArray(data.comments) ? data.comments : [];
       if (!comments.length) {
         const empty = document.createElement("p");
-        empty.textContent = "No Maya comments have arrived yet. Refresh this conversation later.";
+        empty.textContent = "No canonical issue comments yet. Refresh this conversation later.";
         conversation.append(empty);
       } else {
         for (const comment of comments) {
@@ -393,7 +415,7 @@
         }
       }
 
-      if (data.approvalReady && data.canReply) {
+      if (data.approvalReady && data.canReply && data.decisionVersion) {
         const replyLabel = document.createElement("label");
         replyLabel.textContent = "Ask Maya to revise or clarify the feature contract";
         const reply = document.createElement("textarea");
@@ -405,34 +427,26 @@
         const send = document.createElement("button");
         send.type = "button";
         send.textContent = "Ask Maya to revise";
+        send.disabled = commandInFlight;
         send.onclick = async () => {
           const value = reply.value.trim();
-          if (!value) return;
+          if (!value || commandInFlight) return;
           send.disabled = true;
-          try { await sendConversationAction("reply", value); }
-          catch (error) {
-            const errorText = document.createElement("p");
-            errorText.setAttribute("role", "alert");
-            errorText.textContent = error.message;
-            conversation.append(errorText);
-          } finally { send.disabled = false; }
+          approve.disabled = true;
+          await sendConversationAction("reply", data.decisionVersion, value);
         };
         conversation.append(replyLabel, reply, send);
 
         const approve = document.createElement("button");
         approve.type = "button";
-        approve.textContent = "Approve feature contract and start building";
+        approve.textContent = "Post feature contract approval";
+        approve.disabled = commandInFlight;
         approve.style.cssText = "margin:12px 0 4px";
         approve.onclick = async () => {
-          if (!window.confirm("Approve Maya's feature contract and ask AI Org to begin the engineering workflow?")) return;
+          if (commandInFlight || !window.confirm("Post approval of this exact feature contract to the canonical issue? AI Org must accept the command before engineering can begin.")) return;
           approve.disabled = true;
-          try { await sendConversationAction("approve"); }
-          catch (error) {
-            const errorText = document.createElement("p");
-            errorText.setAttribute("role", "alert");
-            errorText.textContent = error.message;
-            conversation.append(errorText);
-          } finally { approve.disabled = false; }
+          send.disabled = true;
+          await sendConversationAction("approve", data.decisionVersion);
         };
         conversation.append(approve);
       } else if (data.approvalReady && !data.canReply) {
@@ -441,7 +455,7 @@
         conversation.append(blocked);
       }
     } catch (error) {
-      loading.textContent = error.message;
+      if (generation === conversationGeneration) loading.textContent = error.message;
     }
   }
 
@@ -471,6 +485,10 @@
 
     save.disabled = true;
     submit.disabled = true;
+    if (reusedDraft && (reusedDraft.productId !== product.value || reusedDraft.title?.trim() !== title.value.trim() || reusedDraft.description?.trim() !== description.value.trim())) {
+      pendingId = null;
+      reusedDraft = null;
+    }
     pendingId ||= crypto.randomUUID();
 
     const draft = {
@@ -502,6 +520,7 @@
 
       const completedId = pendingId;
       pendingId = null;
+      reusedDraft = null;
       title.value = "";
       description.value = "";
 

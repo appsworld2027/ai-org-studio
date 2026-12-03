@@ -90,7 +90,7 @@ export function createFounderInbox(dir) {
       const allowed = new Set([
         "status", "githubIssueNumber", "githubIssueUrl", "assignedRole",
         "engine", "provider", "model", "dispatchError", "dispatchedAt",
-        "executionVerified", "workerDispatchStatus"
+        "executionVerified", "workerDispatchStatus", "decisionVersion", "decisionCommand"
       ]);
       const safePatch = Object.fromEntries(
         Object.entries(patch).filter(([key]) => allowed.has(key))
@@ -112,3 +112,4 @@ export function createFounderInbox(dir) {
     }
   };
 }
+
