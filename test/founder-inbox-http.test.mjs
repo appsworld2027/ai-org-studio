@@ -479,7 +479,8 @@ test("GET keeps hosted dispatch disabled until signed receipt recovery is config
     resolveProduct: () => product,
     dispatch: async () => ({ status: "submitted" }),
     canDispatch: eligible,
-    requireReceiptRecovery: true
+    requireReceiptRecovery: true,
+    receiptRecovery: async () => ({ status: 200, data: {} })
   });
   assert.equal(res.statusCode, 200);
   assert.equal(res.body.receiptRecoveryRequired, true);
