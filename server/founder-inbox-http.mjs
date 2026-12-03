@@ -110,6 +110,14 @@ export async function handleFounderInbox(req, res, inbox, options = {}) {
 
     const input = JSON.parse(Buffer.concat(chunks).toString("utf8"));
 
+    if (input?.action === "reserve-recovery" || input?.action === "recover-receipt") {
+      if (typeof options.receiptRecovery !== "function" || typeof options.resolveProduct !== "function") {
+        return respond(503, { state: "unknown", executionVerified: false });
+      }
+      const response = await options.receiptRecovery(req, input, options.resolveProduct);
+      return respond(response.status, response.data);
+    }
+
     if (input?.action === "reply" || input?.action === "approve") {
       const conversationTask = inbox.get(input.requestId);
       if (!conversationTask || !conversationTask.githubIssueNumber || !conversationTask.repository) {
