@@ -18,7 +18,7 @@ const validRequestId = (value) =>
 const validRepository = (value) =>
   typeof value === "string" && /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(value);
 
-export function createGithubTaskAdapter({ run = runGh, allowedRepositories = [], claimDir } = {}) {
+export function createGithubTaskAdapter({ run = runGh, allowedRepositories = [], allowedFounderLogins = [], claimDir } = {}) {
   function assertRepository(repository) {
     const allowlisted = Array.isArray(allowedRepositories) &&
       allowedRepositories.some((item) => typeof item === "string" && item.toLowerCase() === String(repository || "").toLowerCase());
@@ -39,6 +39,142 @@ export function createGithubTaskAdapter({ run = runGh, allowedRepositories = [],
       throw new Error("GitHub did not confirm product repository identity and visibility");
     }
     return { fullName: info.full_name, private: info.private };
+  }
+
+  const allowedLogins = new Set(
+    (Array.isArray(allowedFounderLogins) ? allowedFounderLogins : [])
+      .filter(value => typeof value === "string" && value.trim())
+      .map(value => value.trim().toLowerCase())
+  );
+
+  const validIssueNumber = value => Number.isSafeInteger(value) && value > 0;
+  const expectedIssueUrl = (repository, number) =>
+    `https://github.com/${repository}/issues/${number}`;
+
+  async function currentActor() {
+    const actor = await run(["api", "user"]);
+    if (!actor || typeof actor.login !== "string" || !actor.login.trim()) {
+      throw new Error("GitHub write identity could not be verified");
+    }
+    return { login: actor.login, id: Number.isSafeInteger(actor.id) ? actor.id : null };
+  }
+
+  async function getIssueConversation({ repository, issueNumber } = {}) {
+    assertRepository(repository);
+    if (!validIssueNumber(issueNumber)) throw new Error("Invalid GitHub issue number");
+
+    const [issue, comments] = await Promise.all([
+      run(["api", `repos/${repository}/issues/${issueNumber}`]),
+      run(["api", `repos/${repository}/issues/${issueNumber}/comments?per_page=100`])
+    ]);
+    if (
+      !issue ||
+      issue.number !== issueNumber ||
+      typeof issue.html_url !== "string" ||
+      issue.html_url.toLowerCase() !== expectedIssueUrl(repository, issueNumber).toLowerCase() ||
+      !Array.isArray(comments)
+    ) {
+      throw new Error("GitHub did not confirm the exact founder conversation");
+    }
+
+    const labels = Array.isArray(issue.labels)
+      ? issue.labels.map(label => typeof label === "string" ? label : label?.name || "").filter(Boolean)
+      : [];
+    const stage = labels.find(label => /^ai:[a-z-]+$/.test(label)) || "";
+    const contractReady = comments.some(comment =>
+      typeof comment?.body === "string" &&
+      /<!--\s*ai-org:contract-ready\s+[a-z0-9._-]+\s*-->/i.test(comment.body)
+    );
+    const approvalReady = issue.state === "open" && stage === "ai:founder-decision" && contractReady;
+    let actor = null;
+    try { actor = await currentActor(); } catch { /* read-only conversation remains available */ }
+    const actorAllowed = Boolean(actor && allowedLogins.has(actor.login.toLowerCase()));
+    let permission = null;
+    if (approvalReady && actorAllowed) {
+      try { permission = await run(["api", `repos/${repository}/collaborators/${actor.login}/permission`]); }
+      catch { /* do not enable a write action without permission evidence */ }
+    }
+    const founderPermission = ["admin", "write", "maintain"].includes(String(permission?.permission || "").toLowerCase());
+    const canReply = approvalReady && actorAllowed && founderPermission;
+    const replyDisabledReason = !approvalReady
+      ? "Maya has not prepared a founder decision yet."
+      : !actorAllowed
+        ? "The Studio GitHub write identity is not an approved founder."
+        : !founderPermission
+          ? "The Studio GitHub identity lacks founder-capable repository permission; AI Org would not accept its command."
+          : "";
+
+    return {
+      issue: {
+        number: issue.number,
+        title: String(issue.title || ""),
+        state: String(issue.state || ""),
+        url: issue.html_url
+      },
+      labels,
+      stage,
+      approvalReady,
+      canReply,
+      replyDisabledReason,
+      actorLogin: actor?.login || "",
+      comments: comments
+        .filter(comment => comment && Number.isSafeInteger(comment.id))
+        .map(comment => ({
+          id: comment.id,
+          author: String(comment.user?.login || "unknown"),
+          authorType: String(comment.user?.type || ""),
+          body: String(comment.body || "").slice(0, 20000),
+          createdAt: String(comment.created_at || ""),
+          url: typeof comment.html_url === "string" ? comment.html_url : ""
+        }))
+    };
+  }
+
+  async function addIssueComment({ repository, issueNumber, body } = {}) {
+    assertRepository(repository);
+    if (!validIssueNumber(issueNumber)) throw new Error("Invalid GitHub issue number");
+    if (
+      typeof body !== "string" ||
+      body.length > 5000 ||
+      !(body === "/approve" || /^\/changes\s+\S/.test(body))
+    ) {
+      throw new Error("Only a bounded /changes message or the explicit /approve action is allowed");
+    }
+
+    const conversation = await getIssueConversation({ repository, issueNumber });
+    if (!conversation.canReply) {
+      throw new Error("Maya has not prepared a founder decision, or the Studio GitHub identity is not an approved founder");
+    }
+    if (body === "/approve" && !conversation.approvalReady) {
+      throw new Error("The feature contract is not ready for founder approval");
+    }
+
+    const permission = await run(["api", `repos/${repository}/collaborators/${conversation.actorLogin}/permission`]);
+    if (!["admin", "write", "maintain"].includes(String(permission?.permission || "").toLowerCase())) {
+      throw new Error("The Studio GitHub identity lacks a founder-capable repository permission; AI Org would not accept its command.");
+    }
+
+    const comment = await run([
+      "api", "--method", "POST", `repos/${repository}/issues/${issueNumber}/comments`,
+      "-f", `body=${body}`
+    ]);
+    const expectedPrefix = expectedIssueUrl(repository, issueNumber) + "#issuecomment-";
+    if (
+      !comment ||
+      typeof comment.html_url !== "string" ||
+      !comment.html_url.toLowerCase().startsWith(expectedPrefix.toLowerCase()) ||
+      comment.user?.login?.toLowerCase() !== conversation.actorLogin.toLowerCase() ||
+      !["OWNER", "MEMBER", "COLLABORATOR"].includes(String(comment.author_association || "").toUpperCase())
+    ) {
+      throw new Error("GitHub did not confirm the founder comment in the exact issue");
+    }
+    return {
+      id: Number.isSafeInteger(comment.id) ? comment.id : null,
+      author: String(comment.user.login),
+      body: String(comment.body || body),
+      createdAt: String(comment.created_at || ""),
+      url: comment.html_url
+    };
   }
 
   const inflight = new Map();
@@ -159,5 +295,5 @@ export function createGithubTaskAdapter({ run = runGh, allowedRepositories = [],
     finally { if (inflight.get(key)?.promise === promise) inflight.delete(key); }
   }
 
-  return { getRepository, findTask, ensureTask };
+  return { getRepository, findTask, ensureTask, getIssueConversation, addIssueComment };
 }

@@ -30,7 +30,7 @@ export function createFounderInbox(dir) {
 
   return {
     submit(input = {}) {
-      const { requestId, title, description, productId = null, product = "Unassigned product", repository = null } = input;
+      const { requestId, title, description, productId = null, product = "Unassigned product", repository = null, draftOnly = false } = input;
       if (
         !validRequestId(requestId) ||
         typeof title !== "string" || !title.trim() || title.length > 200 ||
@@ -49,7 +49,7 @@ export function createFounderInbox(dir) {
         productId,
         product: product.trim(),
         repository,
-        status: "queued",
+        status: draftOnly === true ? "draft" : "queued",
         assignedRole: "maya-ai-pm",
         enginePolicy: "free-only",
         executionVerified: false,

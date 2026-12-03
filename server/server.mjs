@@ -563,6 +563,9 @@ if (req.method === "GET") {
       const allowedProducts = products().filter((p) => allowedRepositorySet.has(String(p.repo || "").toLowerCase()));
       const github = createGithubTaskAdapter({
         allowedRepositories,
+        allowedFounderLogins: (studioManifest?.governance?.founders || [])
+          .map(founder => typeof founder === "string" ? founder : founder?.login)
+          .filter(Boolean),
         claimDir: join(store.dir, "dispatch-claims"),
         run: async (args) => JSON.parse(await gh(args))
       });
@@ -578,25 +581,43 @@ if (req.method === "GET") {
       };
       const canDispatch = async () => {
         const verified = [];
-        let reason = "No allowlisted product repository is registered.";
+        const blockers = [];
+        if (!allowedProducts.length) blockers.push("No allowlisted product repository is registered.");
         for (const product of allowedProducts) {
-          const worker = await workerAvailability(product);
+          let worker = { eligible: false, reason: "Authoritative worker policy could not be verified." };
+          let repositoryInfo = null;
+          try { worker = await workerAvailability(product); }
+          catch (error) { worker.reason = "Worker policy lookup failed: " + String(error.message || error).slice(0, 180); }
+          try { repositoryInfo = await github.getRepository({ repository: product.repo }); }
+          catch { blockers.push(product.name + ": could not verify repository privacy for " + product.repo + "."); }
+
           if (!worker.eligible) {
-            reason = product.name + ": " + (worker.reason || "provider-enforced zero-charge eligibility is unverified; dispatch is paused.");
-            continue;
+            blockers.push(product.name + ": " + (worker.reason || "provider-enforced zero-charge worker eligibility is unverified; dispatch is paused."));
           }
-          try {
-            const info = await github.getRepository({ repository: product.repo });
-            if (info.private === true) verified.push({ id: product.id, name: product.name, repo: product.repo });
-            else reason = product.name + " repository is public. Make it private before sending founder tasks";
-          } catch {
-            reason = "Could not verify privacy for " + product.repo + "; founder task dispatch is paused";
+          if (repositoryInfo && repositoryInfo.private !== true) {
+            blockers.push(product.name + ": repository is public; current external product-caller policy requires a private repository.");
+          }
+          if (worker.eligible && repositoryInfo?.private === true) {
+            verified.push({ id: product.id, name: product.name, repo: product.repo });
           }
         }
-        return { enabled: verified.length > 0, products: verified, reason: verified.length ? "" : reason };
+        return {
+          enabled: verified.length > 0,
+          products: verified,
+          reason: verified.length ? "" : blockers.join(" ")
+        };
       };
       return await handleFounderInbox(req, res, founderInbox, {
         observeTasks: observeRuntime,
+        getConversation: (task) => github.getIssueConversation({
+          repository: task.repository,
+          issueNumber: task.githubIssueNumber
+        }),
+        reply: (task, body) => github.addIssueComment({
+          repository: task.repository,
+          issueNumber: task.githubIssueNumber,
+          body
+        }),
         products: allowedProducts.map((p) => ({ id: p.id, name: p.name, repo: p.repo })),
         canDispatch,
         resolveProduct: (id) => {
