@@ -74,7 +74,7 @@ const garage = makeGarage({ dir: expand(process.env.STUDIO_GARAGE || "~/studio-g
 const connectors = makeConnectors({ dir: store.dir, root: resolve(dirname(fileURLToPath(import.meta.url)), ".."), log: (...a) => console.log(new Date().toISOString().slice(11, 19), ...a) });
 const settings = (() => { try { return JSON.parse(readFileSync(process.env.STUDIO_CONFIG || join(ROOT, "studio.config.json"), "utf8")); } catch { return {}; } })();
 const hosted = process.env.STUDIO_HOSTED_FULL === "true";
-const hostedEnv = { ...process.env, STUDIO_GITHUB_USER_IDS: "352282836" };
+const hostedEnv = { ...process.env };
 const hostedCompanion = hosted ? makeHostedTest({ env: hostedEnv }) : null;
 const hostedSignIn = hosted ? makeHostedSignIn({
   env: hostedEnv,

@@ -15,6 +15,9 @@ export function hostedSignInSettings(env) {
     // Missing or invalid configuration is reported by name.
   }
   const invalid = [];
+  const userIds = (env.STUDIO_GITHUB_USER_IDS || "").split(",").map(id => id.trim());
+  if (!userIds.length || userIds.some(id => !/^[1-9][0-9]{0,15}$/.test(id)) ||
+      new Set(userIds).size !== userIds.length) invalid.push("STUDIO_GITHUB_USER_IDS");
   if (!origin) invalid.push("RENDER_EXTERNAL_URL");
   if (!env.STUDIO_GITHUB_CLIENT_ID?.trim()) invalid.push("STUDIO_GITHUB_CLIENT_ID");
   if (!env.STUDIO_GITHUB_CLIENT_SECRET?.trim()) invalid.push("STUDIO_GITHUB_CLIENT_SECRET");
@@ -27,7 +30,7 @@ export function makeHostedSignIn({ env, request, api }) {
   const clientId = env.STUDIO_GITHUB_CLIENT_ID?.trim();
   const clientSecret = env.STUDIO_GITHUB_CLIENT_SECRET?.trim();
   const sessionSecret = env.STUDIO_SESSION_SECRET;
-  const users = new Set((env.STUDIO_GITHUB_USER_IDS || "352282836").split(",").map(id => id.trim()));
+  const users = new Set((env.STUDIO_GITHUB_USER_IDS || "").split(",").map(id => id.trim()).filter(Boolean));
   const configured = invalid.length === 0;
   const callbackUrl = `${origin}/auth/github/callback`;
   const sign = payload => createHmac("sha256", sessionSecret).update(payload).digest("hex");

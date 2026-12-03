@@ -90,3 +90,8 @@ Approved GitHub accounts share the same permissions. Each can view the latest qu
 3. Set `STUDIO_GITHUB_USER_IDS` to the comma-separated numeric IDs of approved GitHub accounts. Look up an ID with `gh api users/USERNAME --jq .id`. Without an override, only `appsworld2027` is approved. Removing an ID revokes its access when the configuration takes effect.
 4. Set `STUDIO_ACTIONS_TOKEN` to an `appsworld2027` fine-grained GitHub token scoped to `parent-plus-ai-org` with Actions read and write. Store these secrets only in Render. The hosted service checks these settings at startup and reports missing setting names in the deployment log.
 5. Share the Studio URL. Each approved user selects **Sign in with GitHub**. The Free service may take about a minute to wake after inactivity.
+
+
+Hosted founder identity:
+- `STUDIO_GITHUB_USER_IDS` is required and must contain the comma-separated numeric GitHub account IDs of the approved founders.
+- The service does not silently fall back to the GitHub automation account. Missing, malformed or duplicate IDs fail closed.
