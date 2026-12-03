@@ -892,6 +892,49 @@ try {
     } finally { await isolated.close(); }
   });
 
+  await check("ST-49", "saved drafts cannot silently move to a replaced product repository", async () => {
+    const isolated = await browser.newContext();
+    const founder = await isolated.newPage();
+    const other = { id: "other", name: "Different product", repo: "example/other-product" };
+    const formerly = { id: "original", name: "Replacement product", repo: "example/replacement" };
+    const drafts = [{
+      requestId: "missing-original-request", productId: "missing", product: "Retired product",
+      repository: "example/retired", status: "draft", title: "Retired idea", description: "Retired original context."
+    }, {
+      requestId: "remapped-original-request", productId: "original", product: "Original product",
+      repository: "example/original", status: "draft", title: "Remapped idea", description: "Remapped original context."
+    }, {
+      requestId: "allowed-original-request", productId: "other", product: other.name,
+      repository: "EXAMPLE/OTHER-PRODUCT", status: "draft", title: "Matching idea", description: "Matching original context."
+    }];
+    let postCount = 0;
+    try {
+      await isolated.route("**/api/founder-inbox", async route => {
+        if (route.request().method() === "POST") { postCount++; return route.abort(); }
+        return route.fulfill({ json: { tasks: drafts, products: [other, formerly], executionEnabled: true, dispatchProductIds: [other.id, formerly.id] } });
+      });
+      await founder.goto(base + "/?k=" + TOKEN);
+      await founder.locator("#startFounderIdea").click();
+      const idea = founder.getByLabel("Idea or problem");
+      const product = founder.getByLabel("Product repository");
+      for (const draft of drafts.slice(0, 2)) {
+        const card = founder.locator("article").filter({ hasText: draft.title });
+        await card.getByText(/original product repository is no longer registered/i).waitFor();
+        assert(await card.getByRole("button", { name: "Reuse draft" }).isDisabled(), "nonmatching repository cannot be reused");
+        await card.getByText("View saved draft", { exact: true }).click();
+        assert(await card.getByText(draft.description, { exact: true }).isVisible(), "original draft remains readable");
+        assert(await idea.inputValue() === "", "unavailable draft never fills active product form");
+        assert(await product.inputValue() === other.id, "current product selection was not changed silently");
+      }
+      const allowed = founder.locator("article").filter({ hasText: drafts[2].title });
+      await allowed.getByRole("button", {name: "Reuse draft"}).click();
+      assert(await idea.inputValue() === drafts[2].title, "same repository with different case can still be reused");
+      assert(postCount === 0, "read-only viewing and reuse cause no workflow or draft mutation");
+    } finally {
+      await isolated.close();
+    }
+  });
+
   await check("ST-14", "keyboard: tabs reachable with arrow keys, visible focus", async () => {
     await page.focus("#tab-garage"); await page.keyboard.press("ArrowRight");
     assert((await page.getAttribute("#tab-app", "aria-selected")) === "true", "arrow moves to next tab");
