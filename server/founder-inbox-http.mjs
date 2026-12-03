@@ -228,7 +228,8 @@ export async function handleFounderInbox(req, res, inbox, options = {}) {
         return respond(423, {
           error: "Founder task dispatch is paused.",
           message: gate?.reason || "The product repository must be private before dispatch.",
-          executionEnabled: false
+          executionEnabled: false,
+          receipt: { disposition: "not-dispatched", requestId: input.requestId, productId: product.id }
         });
       }
     }

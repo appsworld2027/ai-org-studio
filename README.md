@@ -9,7 +9,7 @@ AI Org Studio is an **optional founder-facing control room** for the canonical A
 - **Product:** add a GitHub repository for local inspection, prototype viewing and a product workspace.
 - **Real app / Prototype:** open a configured app URL or HTML prototype. A PR page is not a product preview; founder testing requires a successful Preview deployment for the exact candidate.
 - **Agents:** read the GitHub-derived work board, role roster, workflow evidence, quality results, resource records and qualification status.
-- **Founder Inbox:** capture a task and submit it only when the canonical worker route and product are authorized. Issue creation is not proof that an agent started.
+- **Founder Inbox:** capture a task and submit it only when the canonical worker route and product are authorized. Issue creation is not proof that an agent started. If a discovery submission is interrupted, reopen Founder Inbox in the same browser and choose **Check submission status** on the saved request. Do not submit the idea again. Studio only clears the backup when it sees the matching issue; avoid using a shared browser or entering secrets.
 - **Feedback:** currently read/display-only. Feedback writes remain paused until Studio can create and observe a canonical correction task.
 - **Garage:** inspect product-scoped continuity notes in the configured private Garage repository.
 - **Other models:** a separate, user-invoked local helper using allowed free models. It is not a canonical AI Org agent and cannot change worker eligibility or routing.

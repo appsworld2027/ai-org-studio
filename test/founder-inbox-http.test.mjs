@@ -116,6 +116,7 @@ test("POST blocks public repositories before storing or dispatching a task", asy
   assert.equal(res.body.executionEnabled, false);
   assert.match(res.body.message, /repository is public/i);
   assert.equal(dispatched, false);
+  assert.deepEqual(res.body.receipt, { disposition: "not-dispatched", requestId: input.requestId, productId: product.id });
   assert.equal(store.list().length, 0);
 });
 
