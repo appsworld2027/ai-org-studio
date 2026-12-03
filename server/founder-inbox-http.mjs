@@ -83,6 +83,7 @@ export async function handleFounderInbox(req, res, inbox, options = {}) {
       tasks: options.observeTasks ? await options.observeTasks(inbox.list()) : inbox.list(),
       products: registered,
       dispatchProductIds,
+      receiptRecoveryEnabled: typeof options.receiptRecovery === "function",
       executionEnabled: enabled,
       executionReason: enabled ? "" : (gate?.reason || (dispatchEnabled
         ? "Repository privacy could not be verified; dispatch is paused."
@@ -242,11 +243,22 @@ export async function handleFounderInbox(req, res, inbox, options = {}) {
       }
     }
 
+    if (options.receiptRecovery && (typeof options.receiptRecovery.verifySubmission !== "function" ||
+        !await options.receiptRecovery.verifySubmission(req, {
+          requestId: input.requestId, productId: product.id, ticket: input.ticket,
+        }, options.resolveProduct))) {
+      return respond(423, {
+        error: "Studio could not verify the reservation.",
+        message: "This attempt was not sent. Keep the idea as a draft and check its request status.",
+        receipt: { disposition: "not-dispatched", requestId: input.requestId, productId: product.id }
+      });
+    }
+
+    // Proofs authorize the admission check, but are not persisted in inbox
+    // state or forwarded to GitHub with the idea.
     task = inbox.submit({
-      ...input,
-      productId: product.id,
-      product: product.name,
-      repository: product.repo
+      requestId: input.requestId, title: input.title, description: input.description,
+      productId: product.id, product: product.name, repository: product.repo
     });
 
     const result = await options.dispatch({ task, product });

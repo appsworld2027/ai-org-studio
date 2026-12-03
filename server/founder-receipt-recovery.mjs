@@ -93,5 +93,9 @@ export function createFounderReceiptRecovery({ key, now = Date.now, readReposito
     }
   }
 
-  return { issueTicket, recover };
+  function verifyTicket(ticket, context) {
+    try { return Boolean(verify(ticket, context)); }
+    catch { return false; }
+  }
+  return { issueTicket, verifyTicket, recover };
 }
