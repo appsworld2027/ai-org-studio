@@ -110,7 +110,14 @@
         " No agent has received a saved draft.";
     notice.textContent += " Saved drafts are backed up in this browser; avoid secrets or using a shared browser.";
   }
-  product.addEventListener("change", updateDispatchControls);
+  product.addEventListener("change", () => {
+    // A founder can explicitly choose another product for a new copy.
+    if (reusedDraft && product.value !== reusedDraft.productId) {
+      pendingId = null;
+      reusedDraft = null;
+    }
+    updateDispatchControls();
+  });
   let currentTask = null;
   let reusedDraft = null;
   let conversationGeneration = 0;
@@ -225,6 +232,11 @@
       typeof value.ticket === "string" && value.ticket.length <= 1024 && /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]{43}$/.test(value.ticket);
   }
 
+  function registeredDraftProduct(task) {
+    const repository = typeof task?.repository === "string" ? task.repository.toLowerCase() : "";
+    return repository && products.find(entry => entry.id === task.productId && entry.repo.toLowerCase() === repository);
+  }
+
   function renderTask(task) {
     const item = document.createElement("article");
     item.style.cssText = "padding:12px 0;border-bottom:1px solid #999";
@@ -294,15 +306,34 @@
     }
 
     if (task.status === "draft") {
+      const savedIdea = document.createElement("details");
+      const summary = document.createElement("summary");
+      summary.textContent = "View saved draft";
+      const context = document.createElement("p");
+      context.textContent = task.description || "";
+      savedIdea.append(summary, context);
+      item.append(savedIdea);
+
       const reuse = document.createElement("button");
       reuse.type = "button";
       reuse.textContent = "Reuse draft";
+      reuse.disabled = !registeredDraftProduct(task);
+      if (reuse.disabled) {
+        const reason = document.createElement("p");
+        reason.textContent = "This draft’s original product repository is no longer registered. You can view the saved draft, but Studio will not send it to another product.";
+        item.append(reason);
+      }
       reuse.onclick = () => {
         if (consumedDraftIds().has(task.requestId)) {
           status.textContent = "This draft already has a confirmed submission. Reopen Founder Inbox.";
           return;
         }
-        if (products.some(entry => entry.id === task.productId)) product.value = task.productId;
+        const original = registeredDraftProduct(task);
+        if (!original) {
+          status.textContent = "The draft’s original product repository is unavailable. The saved draft was not changed.";
+          return;
+        }
+        product.value = original.id;
         updateDispatchControls();
         title.value = task.title || "";
         description.value = task.description || "";
@@ -620,6 +651,11 @@
     const selectedProduct = products.find(item => item.id === product.value);
     if (!selectedProduct) {
       status.textContent = "Select a registered product before saving or starting discovery.";
+      return;
+    }
+
+    if (reusedDraft && !registeredDraftProduct(reusedDraft)) {
+      status.textContent = "The draft’s original product repository is unavailable. Choose a product explicitly before making a new copy.";
       return;
     }
 
