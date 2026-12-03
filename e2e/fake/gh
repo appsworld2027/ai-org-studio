@@ -27,6 +27,23 @@ if [ "$1" = "api" ] && [ "$2" = "repos/appsworld2027/Parent-plus-" ]; then
 fi
 [ "$1" = api ] || { echo "fake gh: unsupported $*" >&2; exit 2; }
 # Idempotent Parent Plus issue adapter fixture used by Founder Inbox browser E2E.
+# Read-only canonical conversation for a submitted synthetic issue. No ready receipt.
+if [ "$2" = "--paginate" ] && [ "$3" = "--slurp" ] && [[ "$4" =~ ^repos/appsworld2027/Parent-plus-/issues/[0-9]+/comments ]]; then
+  echo '[[]]'
+  exit 0
+fi
+if [[ "$2" =~ ^repos/appsworld2027/Parent-plus-/issues/([0-9]+)$ ]]; then
+  node -e 'const fs=require("fs"),p=process.argv[1],n=Number(process.argv[2]);const issue=JSON.parse(fs.readFileSync(p,"utf8")).find(i=>i.number===n);if(!issue)process.exit(1);console.log(JSON.stringify(issue))' "${STUDIO_HOME}/fake-dispatched-issues.json" "${BASH_REMATCH[1]}"
+  exit $?
+fi
+if [[ "$2" =~ ^repos/appsworld2027/Parent-plus-/issues/[0-9]+/comments ]]; then
+  echo '[]'
+  exit 0
+fi
+if [ "$2" = "user" ]; then
+  echo '{"login":"appsworld2027","id":352282836,"type":"User"}'
+  exit 0
+fi
 if [ "$2" = "--paginate" ] && [ "$3" = "--slurp" ] && [[ "$4" == repos/appsworld2027/Parent-plus-/issues* ]]; then
   node -e 'const fs=require("fs"),p=process.argv[1];let a=[];try{a=JSON.parse(fs.readFileSync(p,"utf8"))}catch{};console.log(JSON.stringify([a]))' "${STUDIO_HOME}/fake-dispatched-issues.json"
   exit 0
@@ -53,7 +70,7 @@ let issues = [];
 try { issues = JSON.parse(fs.readFileSync(file, "utf8")); } catch {}
 const number = 500 + issues.length;
 const issue = {
-  number, state: "open", title, body,
+  number, state: "open", title, body, comments: 0,
   html_url: `https://github.com/appsworld2027/Parent-plus-/issues/${number}`,
   labels: labels.map(name=>({name}))
 };

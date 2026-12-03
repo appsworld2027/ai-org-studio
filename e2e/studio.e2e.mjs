@@ -547,6 +547,10 @@ try {
       await inbox.getByLabel("Context and desired outcome").fill("Review the registration journey and report its top three edge cases.");
       await inbox.getByRole("button", { name: "Start Maya discovery" }).click();
       await inbox.getByRole("heading", { name: "Maya conversation" }).waitFor({ timeout: 12000 });
+      await inbox.getByText("AI Org stage: ai:discovery", { exact: true }).waitFor({ timeout: 12000 });
+      assert(await inbox.getByText(/worker execution is not established by this stage alone/i).isVisible(), "discovery stage is not represented as an active worker");
+      assert(await inbox.getByRole("button", { name: /approve feature contract|post feature contract approval/i }).count() === 0, "unverified discovery does not expose founder approval");
+      assert(await inbox.getByRole("button", { name: /ask Maya to revise/i }).count() === 0, "unverified discovery does not expose a work-triggering command");
       await inbox.getByRole("button", { name: "Back to Founder Inbox" }).click();
       assert(await inbox.getByText("Open AI Org issue #500").isVisible(), "GitHub issue link displayed");
       assert(submittedPayload?.requestId, "the browser submitted a stable idempotency key");
