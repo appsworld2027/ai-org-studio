@@ -141,12 +141,11 @@ test("evaluateWorkerPolicy reflects real readiness instead of hardcoded denial",
   assert.match(unisolated.reason, /isolated/i);
 });
 
-test("the real Studio manifest enables Groq free-only execution", () => {
+test("the real Studio manifest delegates provider selection for free-only execution", () => {
   const actual = JSON.parse(readFileSync(new URL("../.ai-org/manifest.json", import.meta.url), "utf8"));
   assert.equal(actual.executionPolicy.enabled, true);
   assert.deepEqual(actual.executionPolicy.allowedEngines, ["free"]);
   assert.equal(actual.executionPolicy.allowPaidFallback, false);
-  assert.equal(actual.executionPolicy.provider, "groq");
-  assert.equal(actual.executionPolicy.models.builder, "groq/openai/gpt-oss-120b");
-  assert.equal(actual.executionPolicy.models.reviewer, "groq/qwen/qwen3.8-27b");
+  assert.equal(Object.hasOwn(actual.executionPolicy, "provider"), false);
+  assert.equal(Object.hasOwn(actual.executionPolicy, "models"), false);
 });

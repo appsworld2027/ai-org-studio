@@ -67,7 +67,7 @@ test("submits a private canonical issue but does not claim worker execution", as
   assert.equal(result.taskNumber, 77);
   assert.equal(result.assignedRole, "maya-ai-pm");
   assert.equal(result.engine, "free");
-  assert.equal(result.provider, "groq");
+  assert.equal(result.provider, "selected by the canonical AI Org router");
   assert.equal(result.executionVerified, false);
   assert.equal(result.workerDispatchStatus, "issue-created-awaiting-worker");
 });

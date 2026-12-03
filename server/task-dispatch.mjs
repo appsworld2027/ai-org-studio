@@ -175,7 +175,7 @@ export async function dispatchTask({
     requestId,
     assignedRole,
     engine: studioPolicy.engine,
-    provider: studioManifest.executionPolicy.provider || "selected by the canonical AI Org router",
+    provider: "selected by the canonical AI Org router",
     model: "selected by the canonical AI Org router",
     workerDispatchStatus: "issue-created-awaiting-worker",
     executionVerified: false
