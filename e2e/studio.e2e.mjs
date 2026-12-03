@@ -628,6 +628,88 @@ try {
       if (await inbox.evaluate(el => el.open)) await inbox.getByRole("button", { name: "Close" }).click();
     }
   });
+  await check("ST-43", "lost Maya submission response survives reload without a duplicate request", async () => {
+    const isolated = await browser.newContext();
+    const founder = await isolated.newPage();
+    const fixture = { id: "receipt-fixture", name: "Receipt fixture", repo: "example/receipt-fixture" };
+    const titleText = "Keep a fictional interrupted idea";
+    const descriptionText = "Synthetic browser receipt-recovery evidence.";
+    let postCount = 0, posted, tasks = [];
+    try {
+      await isolated.route("**/api/founder-inbox", async route => {
+        if (route.request().method() === "POST") {
+          postCount++;
+          posted = route.request().postDataJSON();
+          return route.abort();  // The browser never sees a receipt.
+        }
+        return route.fulfill({ json: { tasks, products: [fixture], executionEnabled: true, dispatchProductIds: [fixture.id] } });
+      });
+      await founder.goto(base + "/?k=" + TOKEN);
+      const open = () => founder.locator("#startFounderIdea").click();
+      const enter = async () => {
+        await founder.getByLabel("Idea or problem").fill(titleText);
+        await founder.getByLabel("Context and desired outcome").fill(descriptionText);
+        await founder.getByRole("button", { name: "Start Maya discovery" }).click();
+      };
+      await open();
+      await founder.locator('option[value="receipt-fixture"]').waitFor({ state: "attached" });
+      await enter();
+      await founder.getByText(/Submission not confirmed\. Your browser backup is saved/i).waitFor();
+      assert(postCount === 1 && posted?.requestId, "one request was sent without a usable response");
+      await founder.reload();
+      await open();
+      const card = founder.locator("article").filter({ hasText: titleText });
+      await card.getByText(/Maya may already have received this idea/i).waitFor();
+      assert((await card.innerText()).includes(posted.requestId), "recovered card keeps the original request ID");
+      assert(await card.getByRole("button", { name: "Reuse draft" }).count() === 0, "uncertain submission is not presented as an unsent draft");
+      await enter();
+      await founder.getByText(/An earlier submission of this idea is still unconfirmed/i).waitFor();
+      assert(postCount === 1, "re-entering the same idea did not send another request");
+
+      tasks = [{ ...posted, repository: fixture.repo, githubIssueNumber: 42, githubIssueUrl: "https://github.com/example/unrelated/issues/42", status: "submitted" }];
+      await card.getByRole("button", { name: "Check submission status" }).click();
+      await founder.getByText(/Studio still has no confirmed issue/i).waitFor();
+      tasks[0].githubIssueUrl = "https://github.com/" + fixture.repo + "/issues/42";
+      await card.getByRole("button", { name: "Check submission status" }).click();
+      await founder.getByText(/Studio found the existing AI Org issue/i).waitFor();
+      assert(await card.getByRole("link", { name: "Open AI Org issue #42" }).isVisible(), "verified issue is displayed");
+      assert(postCount === 1, "status recovery never re-dispatches");
+    } finally {
+      await isolated.close();
+    }
+  });
+
+  await check("ST-44", "Maya submission does not leave the browser if receipt backup cannot be saved", async () => {
+    const isolated = await browser.newContext();
+    const founder = await isolated.newPage();
+    const fixture = { id: "receipt-fixture", name: "Receipt fixture", repo: "example/receipt-fixture" };
+    let postCount = 0;
+    try {
+      await isolated.addInitScript(() => {
+        const original = Storage.prototype.setItem;
+        Storage.prototype.setItem = function(key, value) {
+          if (key === "ai-org-studio.maya-drafts.v1") throw new DOMException("Mock storage unavailable", "QuotaExceededError");
+          return original.call(this, key, value);
+        };
+      });
+      await isolated.route("**/api/founder-inbox", async route => {
+        if (route.request().method() === "POST") { postCount++; return route.abort(); }
+        return route.fulfill({ json: { tasks: [], products: [fixture], executionEnabled: true, dispatchProductIds: [fixture.id] } });
+      });
+      await founder.goto(base + "/?k=" + TOKEN);
+      await founder.locator("#startFounderIdea").click();
+      await founder.locator('option[value="receipt-fixture"]').waitFor({ state: "attached" });
+      await founder.getByLabel("Idea or problem").fill("Keep the unsaved idea");
+      await founder.getByLabel("Context and desired outcome").fill("Synthetic unavailable-storage test.");
+      await founder.getByRole("button", { name: "Start Maya discovery" }).click();
+      await founder.getByText(/could not save a browser backup/i).waitFor();
+      assert(await founder.getByLabel("Idea or problem").inputValue() === "Keep the unsaved idea", "input remains available");
+      assert(postCount === 0, "no submission was sent without a backup");
+    } finally {
+      await isolated.close();
+    }
+  });
+
   await check("ST-14", "keyboard: tabs reachable with arrow keys, visible focus", async () => {
     await page.focus("#tab-garage"); await page.keyboard.press("ArrowRight");
     assert((await page.getAttribute("#tab-app", "aria-selected")) === "true", "arrow moves to next tab");
