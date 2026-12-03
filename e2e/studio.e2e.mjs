@@ -837,6 +837,61 @@ try {
     }
   });
 
+  await check("ST-48", "edits after an interrupted draft save preserve the original backup", async () => {
+    const isolated = await browser.newContext();
+    const founder = await isolated.newPage();
+    const fixture = { id: "draft-fixture", name: "Draft fixture", repo: "example/draft-fixture" };
+    const stored = new Map();
+    const sent = [];
+    try {
+      await isolated.route("**/api/founder-inbox", async route => {
+        if (route.request().method() === "POST") {
+          const req = route.request().postDataJSON();
+          assert(req.draftOnly === true, "only a draft save is allowed");
+          sent.push(req);
+          const original = stored.get(req.requestId);
+          if (original && original.description !== req.description) {
+            return route.fulfill({status: 409, json: {error: "Request ID already used for different work"}});
+          }
+          const task = {...req, status: "draft", repository: fixture.repo, product: fixture.name};
+          stored.set(req.requestId, task);
+          // Both first submission and unchanged retry persisted; neither returned a receipt.
+          if (sent.length <= 2) return route.abort();
+          return route.fulfill({status: 201, json: {task}});
+        }
+        return route.fulfill({json: { tasks: [...stored.values()], products: [fixture], executionEnabled: false, dispatchProductIds: [] }});
+      });
+      await founder.goto(base + "/?k=" + TOKEN);
+      const open = () => founder.locator("#startFounderIdea").click();
+      await open();
+      await founder.locator('option[value="draft-fixture"]').waitFor({state: "attached"});
+      const title = founder.getByLabel("Idea or problem");
+      const description = founder.getByLabel("Context and desired outcome");
+      const save = founder.getByRole("button", {name: "Save idea draft"});
+      const original = "Original synthetic founder context.";
+      const revised = "Revised synthetic founder context.";
+      await title.fill("Fictional draft");
+      await description.fill(original);
+      await save.click();
+      await founder.getByText(/Your browser backup is still saved/i).waitFor();
+      await save.click();
+      await founder.waitForFunction(() => !document.querySelector("#founder-inbox-title").disabled);
+      assert(sent.length === 2 && sent[0].requestId === sent[1].requestId, "unchanged save keeps the request ID");
+
+      await description.fill(revised);
+      await save.click();
+      await founder.getByText(/Draft saved in this browser and the current Studio instance/i).waitFor();
+      assert(sent.length === 3 && sent[0].requestId !== sent[2].requestId, "edited draft receives a new request ID");
+      const backups = await founder.evaluate(() => JSON.parse(localStorage.getItem("ai-org-studio.maya-drafts.v1")));
+      assert(backups.find(x => x.requestId === sent[0].requestId)?.description === original, "original backup retained intact");
+      assert(backups.find(x => x.requestId === sent[2].requestId)?.description === revised, "revised backup saved separately");
+      await founder.reload();
+      await open();
+      await founder.getByRole("heading", {name: "Fictional draft", exact: true}).first().waitFor();
+      assert(await founder.getByRole("heading", {name: "Fictional draft", exact: true}).count() === 2, "both drafts recover after reload");
+    } finally { await isolated.close(); }
+  });
+
   await check("ST-14", "keyboard: tabs reachable with arrow keys, visible focus", async () => {
     await page.focus("#tab-garage"); await page.keyboard.press("ArrowRight");
     assert((await page.getAttribute("#tab-app", "aria-selected")) === "true", "arrow moves to next tab");

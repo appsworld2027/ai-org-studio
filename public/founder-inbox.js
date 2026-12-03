@@ -89,6 +89,7 @@
 
   const DRAFT_KEY = "ai-org-studio.maya-drafts.v1";
   let pendingId = null;
+  let pendingDraft = null;
   let products = [];
   let executionEnabled = false;
   let receiptRecoveryEnabled = false;
@@ -626,6 +627,16 @@
       pendingId = null;
       reusedDraft = null;
     }
+    const nextDraft = {
+      productId: product.value, repository: selectedProduct.repo,
+      title: title.value, description: description.value,
+    };
+    // An unconfirmed save may have reached the server. Keep its immutable
+    // request ID and backup; an edited idea must not overwrite either.
+    if (pendingDraft?.requestId === pendingId && !sameIdea(pendingDraft, nextDraft)) {
+      pendingId = null;
+      reusedDraft = null;
+    }
     pendingId ||= crypto.randomUUID();
 
     let draft = {
@@ -645,6 +656,7 @@
         : "An existing GitHub issue was already verified for this idea. Open it instead of submitting again.";
       return;
     }
+    pendingDraft = { requestId: pendingId, ...nextDraft };
     let browserSaved = false;
     let dispatchAttempted = false;
     submissionInFlight = true;
@@ -733,7 +745,7 @@
       }
     } catch (error) {
       if (draftOnly) {
-        status.textContent = error.message + (browserSaved ? " Your browser backup is still saved." : "") + " Retrying this draft save will reuse the same request ID.";
+        status.textContent = error.message + (browserSaved ? " Your browser backup is still saved." : "") + " Retrying with the same details will reuse this request ID.";
       } else if (!dispatchAttempted) {
         status.textContent = "Studio could not reserve a recovery request. Your idea was not sent.";
       } else {
