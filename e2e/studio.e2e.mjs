@@ -935,6 +935,44 @@ try {
     }
   });
 
+  await check("ST-50", "reusing a draft on a narrow screen keeps the Maya blocker beside the action", async () => {
+    const isolated = await browser.newContext({ viewport: { width: 390, height: 720 } });
+    const founder = await isolated.newPage();
+    const product = { id: "synthetic", name: "Synthetic product", repo: "example/synthetic" };
+    const blocker = "Signed receipt recovery is not configured.";
+    const draft = {
+      requestId: "held-mobile-draft", productId: product.id, product: product.name,
+      repository: product.repo, status: "draft", title: "A fictional idea", description: "Synthetic draft for the blocked Maya control."
+    };
+    let postCount = 0;
+    try {
+      await isolated.route("**/api/founder-inbox", async route => {
+        if (route.request().method() === "POST") { postCount++; return route.abort(); }
+        return route.fulfill({ json: {
+          products: [product], tasks: [draft], executionEnabled: false, dispatchProductIds: [],
+          executionReason: blocker
+        } });
+      });
+      await founder.goto(base + "/?k=" + TOKEN);
+      await founder.locator("#startFounderIdea").click();
+      const inbox = founder.locator("#founder-inbox-dialog");
+      await inbox.getByRole("button", { name: "Reuse draft" }).click();
+      assert(await inbox.getByLabel("Idea or problem").inputValue() === draft.title, "draft is restored");
+      assert(await inbox.getByText(/this draft is ready to reuse/i).isVisible(), "draft guidance still appears");
+      const start = inbox.getByRole("button", { name: "Start Maya discovery" });
+      assert(await start.isDisabled(), "live discovery remains blocked");
+      assert(await inbox.getByRole("button", { name: "Save idea draft" }).isEnabled(), "draft-only action remains available");
+      const noticeId = await start.getAttribute("aria-describedby");
+      assert(noticeId === "founder-inbox-dispatch-status", "the action names its programmatic explanation");
+      const notice = inbox.locator("form > button + #" + noticeId);
+      await notice.scrollIntoViewIfNeeded();
+      assert(await notice.isVisible() && (await notice.textContent()).includes(blocker), "the exact blocker is next to the actions");
+      assert(postCount === 0, "opening and reusing a draft sends no mutation");
+    } finally {
+      await isolated.close();
+    }
+  });
+
   await check("ST-14", "keyboard: tabs reachable with arrow keys, visible focus", async () => {
     await page.focus("#tab-garage"); await page.keyboard.press("ArrowRight");
     assert((await page.getAttribute("#tab-app", "aria-selected")) === "true", "arrow moves to next tab");

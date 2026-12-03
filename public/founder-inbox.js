@@ -19,6 +19,7 @@
   journey.textContent = "Share an idea or problem. Maya is the first touchpoint: she explores the opportunity, asks questions, and prepares a feature contract. AI Org starts engineering only after you approve the agreed contract.";
 
   const notice = document.createElement("p");
+  notice.id = "founder-inbox-dispatch-status";
   notice.setAttribute("role", "status");
 
   const form = document.createElement("form");
@@ -58,6 +59,7 @@
   submit.textContent = "Start Maya discovery";
   submit.type = "submit";
   submit.disabled = true;
+  submit.setAttribute("aria-describedby", notice.id);
 
   const save = document.createElement("button");
   save.textContent = "Save idea draft";
@@ -82,8 +84,8 @@
   close.type = "button";
   close.onclick = () => dialog.close();
 
-  form.append(productLabel, product, titleLabel, title, descriptionLabel, description, save, submit);
-  dialog.append(heading, journey, notice, form, status, tasks, conversation, close);
+  form.append(productLabel, product, titleLabel, title, descriptionLabel, description, save, submit, notice);
+  dialog.append(heading, journey, form, status, tasks, conversation, close);
   ideaButton.after(button);
   document.body.append(dialog);
 
