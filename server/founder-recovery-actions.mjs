@@ -45,8 +45,13 @@ export function createFounderRecoveryActions({ key, issuerId, currentFounder, gi
 
   async function handle(req, input, resolveProduct, verifySubmission = false) {
     const founder = currentFounder(req);
-    if (!okId(founder?.id)) return { status: 403, data: unknown };
-    if (!allow(founder.id)) return { status: 429, data: unknown };
+    // Hosted sign-in retains decimal GitHub IDs as strings for allowlist checks.
+    // Recovery proofs use portable safe-integer IDs; reject noncanonical input.
+    const sessionId = founder?.id;
+    const founderId = typeof sessionId === "string" && /^[1-9][0-9]{0,15}$/.test(sessionId)
+      ? Number(sessionId) : sessionId;
+    if (!okId(founderId)) return { status: 403, data: unknown };
+    if (!allow(founderId)) return { status: 429, data: unknown };
     const productId = input?.productId;
     if (typeof productId !== "string" || !/^[a-z0-9-]{1,60}$/.test(productId)) return { status: 400, data: unknown };
     if (!verifySubmission && !["reserve-recovery", "recover-receipt"].includes(input.action)) return { status: 400, data: unknown };
@@ -62,7 +67,7 @@ export function createFounderRecoveryActions({ key, issuerId, currentFounder, gi
       if (current?.private !== true || !okId(current.id) ||
         String(current.full_name).toLowerCase() !== repository) return { status: 403, data: unknown };
 
-      const context = { founderId: founder.id, issuerId, repositoryId: current.id, repository, productId };
+      const context = { founderId, issuerId, repositoryId: current.id, repository, productId };
       if (verifySubmission) {
         const valid = recovery.verifyTicket(input.ticket, { ...context, requestId: input.requestId });
         if (!valid || (await git("user"))?.id !== issuerId) return { status: 403, data: unknown };

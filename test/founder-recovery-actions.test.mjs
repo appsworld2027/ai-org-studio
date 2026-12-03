@@ -4,6 +4,7 @@ import { createHash } from "node:crypto";
 import { Readable } from "node:stream";
 import { createFounderRecoveryActions, parseRecoveryIssuePage } from "../server/founder-recovery-actions.mjs";
 import { handleFounderInbox } from "../server/founder-inbox-http.mjs";
+import { makeHostedSignIn } from "../server/hosted-signin.mjs";
 
 const plan = { id: "private-fixture", name: "Private fixture", repo: "example/private-fixture" };
 const source = { private: true, full_name: plan.repo, id: 90 };
@@ -133,4 +134,47 @@ test("enabled submission enforces the exact reservation before writing and never
   assert.equal(dispatches.length, 1);
   assert.equal(writes[0].ticket, undefined);
   assert.equal(dispatches[0].task.ticket, undefined);
+});
+
+test("an OAuth session can reserve, verify and recover using its decimal founder ID", async () => {
+  const auth = makeHostedSignIn({
+    env: {
+      RENDER_EXTERNAL_URL: "https://studio.example.test",
+      STUDIO_GITHUB_CLIENT_ID: "fixture-client",
+      STUDIO_GITHUB_CLIENT_SECRET: "fixture-secret",
+      STUDIO_SESSION_SECRET: "s".repeat(32),
+      STUDIO_GITHUB_USER_IDS: "33",
+    },
+    request: async () => ({ ok: true, json: async () => ({ access_token: "fixture-token" }) }),
+    api: async () => ({ id: 33, login: "fixture-founder" }),
+  });
+  assert.equal(auth.configured, true);
+  const start = auth.begin();
+  const done = await auth.complete(
+    { headers: { cookie: start["Set-Cookie"].split(";")[0] } },
+    new URLSearchParams({ code: "fixture-code", state: new URL(start.Location).searchParams.get("state") }),
+  );
+  const cookie = done["Set-Cookie"].find(value => value.startsWith("__Host-studio-session=")).split(";")[0];
+  const req = { headers: { cookie } };
+  assert.equal(auth.user(req).id, "33");
+
+  const account = auth.user(req);
+  const first = fixture();
+  const status = await http(first, { action: "reserve-recovery", productId: plan.id }, account);
+  assert.equal(status.status, 201);
+  const { requestId, ticket } = status.data;
+  const proof = { productId: plan.id, requestId, ticket };
+  const resolveProduct = id => id === plan.id ? plan : null;
+  assert.equal(await first.receiptRecovery.verifySubmission({ founder: account }, proof, resolveProduct), true);
+  assert.equal(await first.receiptRecovery.verifySubmission({ founder: { id: "033" } }, proof, resolveProduct), false);
+  assert.equal(await first.receiptRecovery.verifySubmission({ founder: { id: "9007199254740992" } }, proof, resolveProduct), false);
+
+  const slug = createHash("sha256").update(requestId).digest("hex");
+  const issue = {
+    number: 78, state: "open", user: { id: issuerId }, created_at: new Date(instant).toISOString(),
+    html_url: "https://github.com/" + plan.repo + "/issues/78",
+    body: "<!-- studio-request:" + requestId + " -->\nFeature slug: studio-" + slug
+  };
+  const restored = await http(fixture({ issues: [issue] }), { action: "recover-receipt", ...proof }, account);
+  assert.deepEqual(restored.data, { state: "confirmed", issueNumber: 78, issueUrl: issue.html_url, executionVerified: false });
 });
