@@ -31,9 +31,30 @@ with the browser backup before submitting an idea. The HTTP handler verifies tha
 ticket against the signed-in founder and the current product, repository and
 issue issuer before any inbox write or dispatch. A browser-only recovery shows
 the verified GitHub link without reporting a restored Studio conversation or
-worker execution. Without the flag, existing draft and dispatch behavior remains.
+worker execution. In hosted sign-in mode, missing or invalid recovery configuration blocks dispatch and founder approval/revision commands (HTTP 423); draft-only capture and existing conversation reads remain available. Outside hosted sign-in mode, the existing non-hosted behavior is unchanged.
 
 Before enabling in staging, verify its dedicated settings and test the signed-in
 browser across a simulated restart. The synthetic HTTP and browser suites exercise
 the route contracts but do not prove hosted setup. A ticket is not a globally
 atomic consumption lock; do not assume exactly-once across browsers or restarts.
+
+
+## Hosted staging acceptance runbook (Studio #72)
+
+Use only the existing Free non-production service at https://ai-org-studio-test.onrender.com. Before testing, match the live Render deployment commit to the intended Studio main revision and successful exact-commit Studio checks. Do not change provider admission, repository visibility, production settings or credentials to make a test pass.
+
+Record the deployment ID, commit, time, scenario, observed result and non-sensitive evidence. Use fictional ideas only; never include OAuth cookies, signed tickets, tokens or real product/customer data.
+
+| Scenario | Required observation |
+| --- | --- |
+| Signed-out access | Sign-in is offered; private operations are not accessible without authentication. |
+| Founder A and founder B | Each founder independently signs in with their authorized GitHub identity, sees the intended account and can access the founder interface. Do not substitute the automation identity or claim both identities from one login. |
+| Unauthorized identity | A non-allowlisted test identity is denied if an authorized test identity is available; otherwise NOT RUN. |
+| Start with Maya | Primary idea entry is visible; an ineligible product allows draft-only capture and explains why execution is paused. |
+| Save and reopen | Save a uniquely named synthetic idea, reload and reopen it; record the same request ID and content without duplicate creation. |
+| Interrupted save | If authorized safe network interruption is available, retry unchanged content and verify the same request ID; an edited idea preserves the original and uses a new ID. Otherwise NOT RUN. |
+| Dashboard | Verify displayed status and evidence distinguish draft, queued, running and blocked; no worker is inferred from a saved draft or issue alone. |
+| Canonical handoff | Only when private-repository admission, current provider/adapter eligibility and signed recovery prerequisites are independently satisfied: record the exact issue, request ID and workflow receipt, and verify no duplicate on recovery. Otherwise BLOCKED; do not submit a live task. |
+| Founder decisions | With a verified contract and eligible synthetic task, check stale-version and duplicate-command rejection. Otherwise BLOCKED; do not post commands. |
+
+A browser reload is not a server restart. Verify restart recovery separately only with authorized staging operations and no concurrent founder work. If available evidence is only deterministic CI, label it as such. Keep #72 open until actual signed-in acceptance and the canonical lifecycle evidence satisfy its exit criteria.
