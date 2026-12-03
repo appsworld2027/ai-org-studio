@@ -113,7 +113,7 @@ try {
       await founder.goto(`${base}/?k=${TOKEN}`);
       await founder.getByRole("tab", { name: "Other models" }).waitFor();
       assert(await founder.getByRole("tab", { name: "Prototype" }).isVisible());
-      await founder.getByRole("button", { name: "Start an idea" }).click();
+      await founder.getByRole("button", { name: "Start with Maya" }).click();
       await founder.getByRole("button", { name: "Save idea draft" }).waitFor();
     } finally {
       await isolated.close();
