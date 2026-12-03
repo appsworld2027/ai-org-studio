@@ -35,11 +35,6 @@
     ],
     "allowPaidFallback": false,
     "allowProductionDeployment": false,
-    "provider": "groq",
-    "models": {
-      "builder": "groq/openai/gpt-oss-120b",
-      "reviewer": "groq/qwen/qwen3.8-27b"
-    },
     "requirePrivateRepositoriesForConfidentialCode": true
   },
   "memory": {
