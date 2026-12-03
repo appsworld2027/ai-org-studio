@@ -661,6 +661,8 @@ try {
       const card = founder.locator("article").filter({ hasText: titleText });
       await card.getByText(/Maya may already have received this idea/i).waitFor();
       assert((await card.innerText()).includes(posted.requestId), "recovered card keeps the original request ID");
+      await card.getByText("View saved idea", { exact: true }).click();
+      assert(await card.getByText(descriptionText, { exact: true }).isVisible(), "the original idea context is available after reload");
       assert(await card.getByRole("button", { name: "Reuse draft" }).count() === 0, "uncertain submission is not presented as an unsent draft");
       await enter();
       await founder.getByText(/An earlier submission of this idea is still unconfirmed/i).waitFor();
@@ -705,6 +707,33 @@ try {
       await founder.getByText(/could not save a browser backup/i).waitFor();
       assert(await founder.getByLabel("Idea or problem").inputValue() === "Keep the unsaved idea", "input remains available");
       assert(postCount === 0, "no submission was sent without a backup");
+    } finally {
+      await isolated.close();
+    }
+  });
+
+  await check("ST-45", "definitive pre-dispatch rejection keeps a reusable draft", async () => {
+    const isolated = await browser.newContext();
+    const founder = await isolated.newPage();
+    const fixture = { id: "receipt-fixture", name: "Receipt fixture", repo: "example/receipt-fixture" };
+    try {
+      await isolated.route("**/api/founder-inbox", async route => {
+        if (route.request().method() === "POST") {
+          const body = route.request().postDataJSON();
+          return route.fulfill({ status: 423, json: { message: "The gate changed.",
+            receipt: { disposition: "not-dispatched", requestId: body.requestId, productId: body.productId } } });
+        }
+        return route.fulfill({ json: { tasks: [], products: [fixture], executionEnabled: true, dispatchProductIds: [fixture.id] } });
+      });
+      await founder.goto(base + "/?k=" + TOKEN);
+      await founder.locator("#startFounderIdea").click();
+      await founder.locator('option[value="receipt-fixture"]').waitFor({ state: "attached" });
+      await founder.getByLabel("Idea or problem").fill("Gate changed before dispatch");
+      await founder.getByLabel("Context and desired outcome").fill("Synthetic access transition.");
+      await founder.getByRole("button", { name: "Start Maya discovery" }).click();
+      await founder.getByText(/Maya did not receive this idea/i).waitFor();
+      const card = founder.locator("article").filter({ hasText: "Gate changed before dispatch" });
+      assert(await card.getByRole("button", { name: "Reuse draft" }).isVisible(), "definitive rejection is reusable, not an uncertain receipt");
     } finally {
       await isolated.close();
     }

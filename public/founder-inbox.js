@@ -227,7 +227,13 @@
           check.disabled = false;
         }
       };
-      item.append(note, check);
+      const savedIdea = document.createElement("details");
+      const summary = document.createElement("summary");
+      summary.textContent = "View saved idea";
+      const context = document.createElement("p");
+      context.textContent = task.description || "";
+      savedIdea.append(summary, context);
+      item.append(note, savedIdea, check);
     }
 
     if (task.status === "draft") {
@@ -581,7 +587,16 @@
         })
       });
       const result = await response.json();
-      if (!response.ok) throw new Error(result.message || result.error || "Submission failed.");
+      if (!response.ok) {
+        if (!draftOnly && response.status === 423 && result.receipt?.disposition === "not-dispatched" &&
+          result.receipt.requestId === draft.requestId && result.receipt.productId === draft.productId) {
+          saveBrowserDraft({ ...draft, status: "draft" });
+          status.textContent = "Maya did not receive this idea. It was kept as a draft. " + (result.message || "");
+          try { await refresh(); } catch { /* keep the local draft and form */ }
+          return;
+        }
+        throw new Error(result.message || result.error || "Submission failed.");
+      }
 
       const didNotDispatch = result.task?.requestId === draft.requestId &&
         result.task?.productId === draft.productId && result.task?.status === "blocked";
