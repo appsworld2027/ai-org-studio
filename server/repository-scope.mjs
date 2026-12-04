@@ -4,15 +4,6 @@ function allowedPublicCodeRepository(studioManifest, repository) {
       typeof value === 'string' && value.toLowerCase() === String(repository || '').toLowerCase());
 }
 
-function completeSyntheticOnlyPolicy(studioManifest) {
-  const policy = studioManifest?.publicCodeDataPolicy;
-  return policy?.scope === 'public-source-code-and-synthetic-test-data-only' &&
-    policy.prohibitSecrets === true &&
-    policy.prohibitProductionCredentials === true &&
-    policy.prohibitCustomerPersonalData === true &&
-    policy.prohibitChildPersonalData === true;
-}
-
 export async function verifyProductRepositoryScope({ github, studioManifest, repository }) {
   if (typeof repository !== 'string' || !/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repository)) {
     return { allowed: false, reason: 'Product repository identity is invalid.' };
@@ -27,8 +18,8 @@ export async function verifyProductRepositoryScope({ github, studioManifest, rep
     return { allowed: false, reason: 'Could not verify the exact GitHub repository identity and visibility for ' + repository + '.' };
   }
   if (info.private === true) return { allowed: true, visibility: 'private', repository: info.fullName };
-  if (allowedPublicCodeRepository(studioManifest, repository) && completeSyntheticOnlyPolicy(studioManifest)) {
-    return { allowed: true, visibility: 'public-synthetic-only', repository: info.fullName };
+  if (allowedPublicCodeRepository(studioManifest, repository)) {
+    return { allowed: true, visibility: 'public', repository: info.fullName };
   }
-  return { allowed: false, reason: 'Public repository is not approved for public-source and synthetic-test-data-only work: ' + repository + '.' };
+  return { allowed: false, reason: 'Public repository is not registered for product work: ' + repository + '.' };
 }

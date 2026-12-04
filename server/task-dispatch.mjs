@@ -88,16 +88,6 @@ export async function dispatchTask({
   const repositoryScope = await verifyProductRepositoryScope({ github, studioManifest, repository });
   if (!repositoryScope.allowed) return { status: "paused", reason: repositoryScope.reason };
 
-  // Permission to read public source never authorizes publishing a founder's draft.
-  // This adapter creates issues in the source repository and has no private intake.
-  if (repositoryInfo.private === false) {
-    return {
-      status: "paused",
-      dispatchEligible: false,
-      reason: "Public source is approved, but the private Maya dispatch route is not available yet. No public GitHub issue was created."
-    };
-  }
-
   const slug = "studio-" + createHash("sha256").update(requestId).digest("hex");
   // Keep user content out of the machine-readable assignment line. A quoted
   // Founder instruction cannot inject a conflicting Feature slug or legacy stage.
@@ -115,8 +105,8 @@ export async function dispatchTask({
     "## Execution constraints",
     "- Studio creates the canonical task; the AI Org worker selects and verifies its execution route before any model inference.",
     "- Studio issue creation is not proof of worker execution, provider eligibility or billing; verify the worker receipt separately.",
-    "- Public repository work is limited to public source code and synthetic test data.",
-    "- Never send secrets, production credentials, customer personal data or child personal data to hosted model providers.",
+    "- This founder task is stored in a GitHub issue and is visible to anyone who can access the product repository.",
+    "- Do not include API secrets, tokens, passwords or production credentials in task content.",
     "- AI Org owns planning, orchestration, implementation, independent QA and repair.",
     "- Routine engineering, tests, retries, PR creation and preview deployment proceed autonomously under repository policy.",
     "- Founder intervention is reserved for material strategy changes and risks requiring human-only authority; routine verified releases proceed autonomously.",

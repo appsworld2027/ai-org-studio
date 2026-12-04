@@ -98,10 +98,8 @@ test("blocks public sources, wrong writers, pagination ambiguity and excess requ
 });
 
 
-test("enabled submission enforces the exact reservation before writing and never forwards the ticket", async () => {
+test("enabled submission does not require a signed recovery reservation", async () => {
   const f = fixture();
-  const reserved = await http(f, { action: "reserve-recovery", productId: plan.id });
-  assert.equal(reserved.status, 201);
   const writes = [];
   const dispatches = [];
   const opts = {
@@ -115,19 +113,8 @@ test("enabled submission enforces the exact reservation before writing and never
       return { status: "submitted", taskNumber: 9, taskUrl: "https://github.com/" + plan.repo + "/issues/9" };
     },
   };
-  const request = { requestId: reserved.data.requestId, productId: plan.id, title: "Synthetic", description: "Fixture" };
-  for (const [body, user] of [
-    [request, founder],
-    [{ ...request, ticket: reserved.data.ticket, requestId: "f17b553b-aa02-451b-8148-d92555777744" }, founder],
-    [{ ...request, ticket: reserved.data.ticket }, { id: 99 }]
-  ]) {
-    const rejected = await http(f, body, user, opts);
-    assert.equal(rejected.status, 423);
-    assert.equal(rejected.data.receipt.disposition, "not-dispatched");
-  }
-  assert.deepEqual(writes, []);
-  assert.deepEqual(dispatches, []);
-  const accepted = await http(f, { ...request, ticket: reserved.data.ticket }, founder, opts);
+  const request = { requestId: "f17b553b-aa02-451b-8148-d92555777744", productId: plan.id, title: "Synthetic", description: "Fixture" };
+  const accepted = await http(f, request, founder, opts);
   assert.equal(accepted.status, 201);
   assert.equal(accepted.data.task.requestId, request.requestId);
   assert.equal(writes.length, 1);

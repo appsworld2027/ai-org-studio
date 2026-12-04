@@ -28,7 +28,7 @@ test('configured policy is bound to exact handbook revision, not a model availab
  assert.equal(p.sha,sha);
  assert.deepEqual(p.builders,[builder]);
  assert.equal(p.reviewer,reviewer);
- assert.match(workerPolicyNote(p),/dispatchEligible=false/i);
+ assert.doesNotMatch(workerPolicyNote(p),/dispatchEligible=false/i);
  assert.match(workerPolicyNote(p),/Studio can submit an approved task/i);
   assert.match(workerPolicyNote(p),/worker must verify provider identity/i);
  assert.match(workerPolicyNote(p),/example\/org/);

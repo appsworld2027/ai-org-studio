@@ -625,7 +625,6 @@ if (req.method === "GET") {
       };
       return await handleFounderInbox(req, res, founderInbox, {
         receiptRecovery,
-        requireReceiptRecovery: hostedSignIn?.configured === true,
         observeTasks: observeRuntime,
         getConversation: (task) => github.getIssueConversation({
           repository: task.repository,

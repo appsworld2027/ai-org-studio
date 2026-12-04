@@ -1,5 +1,13 @@
 # AI Org Studio — Product Decisions
 
+## 2026-12-04 — Founder direction: Maya intake must work against public product repositories
+
+**Decision:** Maya intake and founder decisions may use a registered public product repository. Studio no longer requires signed recovery setup or a Studio-side worker/model eligibility receipt before creating the canonical AI Org task. Founder task content is recorded in the product repository issue tracker and is publicly visible for public repositories.
+
+**Rationale:** Founder testing and usable Maya discovery take precedence over non-launch admission friction. Studio's worker preflight duplicated AI Org routing and created a hard block before a canonical task existed.
+
+**Consequences:** Studio keeps the exact product repository allowlist and records task creation separately from worker execution. The AI Org worker remains the execution source of truth; Studio must not report model execution or a reply without canonical evidence. Remaining launch security, privacy, billing and recovery work is tracked as technical debt and must not silently reappear as a development-time admission gate. API credentials are never copied into issue text.
+
 ## 2026-12-01 — Studio remains a control room, not a competing agent engine
 
 **Decision:** AI Org remains the single canonical execution/control plane. Studio is an optional founder-facing interface for product preview, status, decisions, quality evidence, resource visibility and continuity.

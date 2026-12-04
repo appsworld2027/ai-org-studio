@@ -470,7 +470,7 @@ test("matching product ID cannot authorize dispatch to a different repository", 
 });
 
 
-test("GET keeps hosted dispatch disabled until signed receipt recovery is configured", async (t) => {
+test("GET allows hosted dispatch without requiring signed receipt recovery", async (t) => {
   const store = inbox(t);
   const res = response();
   let eligibilityChecks = 0;
@@ -480,37 +480,37 @@ test("GET keeps hosted dispatch disabled until signed receipt recovery is config
     dispatch: async () => ({ status: "submitted" }),
     canDispatch: async () => { eligibilityChecks++; return eligible(); },
     requireReceiptRecovery: true,
-    receiptRecovery: async () => ({ status: 200, data: {} })
+    receiptRecovery: Object.assign(async () => ({ status: 200, data: {} }), { verifySubmission: async () => false })
   });
   assert.equal(res.statusCode, 200);
-  assert.equal(eligibilityChecks, 0);
+  assert.equal(eligibilityChecks, 1);
   assert.deepEqual(res.body.products, [product]);
-  assert.equal(res.body.receiptRecoveryRequired, true);
+  assert.equal(res.body.receiptRecoveryRequired, false);
   assert.equal(res.body.receiptRecoveryEnabled, false);
-  assert.equal(res.body.executionEnabled, false);
-  assert.deepEqual(res.body.dispatchProductIds, []);
-  assert.match(res.body.executionReason, /signed receipt recovery/i);
+  assert.equal(res.body.executionEnabled, true);
+  assert.deepEqual(res.body.dispatchProductIds, [product.id]);
 });
 
-test("POST blocks hosted dispatch without signed recovery before writing or dispatching", async (t) => {
+test("POST dispatches hosted work when signed recovery is not configured", async (t) => {
   const store = inbox(t);
   let dispatched = false;
   const res = response();
   await handleFounderInbox(request("POST", input), res, store, {
     resolveProduct: () => product,
-    dispatch: async () => { dispatched = true; return { status: "submitted" }; },
+    dispatch: async () => { dispatched = true; return {
+      status: "submitted", taskNumber: 77,
+      taskUrl: "https://github.com/appsworld2027/Parent-plus-/issues/77"
+    }; },
     canDispatch: eligible,
     requireReceiptRecovery: true
   });
-  assert.equal(res.statusCode, 423);
-  assert.equal(res.body.executionEnabled, false);
-  assert.equal(res.body.receipt.disposition, "not-dispatched");
-  assert.equal(res.body.receipt.requestId, input.requestId);
-  assert.equal(store.list().length, 0);
-  assert.equal(dispatched, false);
+  assert.equal(res.statusCode, 201);
+  assert.equal(res.body.executionEnabled, true);
+  assert.equal(store.list().length, 1);
+  assert.equal(dispatched, true);
 });
 
-test("hosted conversations stay readable but cannot post decisions without signed recovery", async (t) => {
+test("hosted conversations can post decisions without signed recovery", async (t) => {
   const store = inbox(t);
   const task = store.submit({ ...input, product: product.name, repository: product.repo });
   store.update(task.requestId, {
@@ -521,7 +521,7 @@ test("hosted conversations stay readable but cannot post decisions without signe
     requireReceiptRecovery: true,
     canDispatch: eligible,
     getConversation: readyConversation,
-    reply: async () => assert.fail("hosted command must not be posted while recovery is off"),
+    reply: async () => ({ id: 101 }),
   };
   const read = request("GET");
   read.url = "/api/founder-inbox?requestId=" + task.requestId;
@@ -529,18 +529,15 @@ test("hosted conversations stay readable but cannot post decisions without signe
   await handleFounderInbox(read, shown, store, options);
   assert.equal(shown.statusCode, 200);
   assert.equal(shown.body.approvalReady, true);
-  assert.equal(shown.body.canReply, false);
-  assert.match(shown.body.replyDisabledReason, /signed receipt recovery/i);
+  assert.equal(shown.body.canReply, true);
 
-  for (const action of ["approve", "reply"]) {
-    const blocked = response();
-    await handleFounderInbox(request("POST", {
-      action, requestId: task.requestId, decisionVersion, ...(action === "reply" ? { message: "Synthetic correction" } : {})
-    }), blocked, store, options);
-    assert.equal(blocked.statusCode, 423);
-    assert.match(blocked.body.message, /signed receipt recovery/i);
-  }
-  assert.deepEqual(store.get(task.requestId), before);
+  const posted = response();
+  await handleFounderInbox(request("POST", {
+    action: "approve", requestId: task.requestId, decisionVersion
+  }), posted, store, options);
+  assert.equal(posted.statusCode, 201);
+  assert.equal(posted.body.comment.id, 101);
+  assert.notDeepEqual(store.get(task.requestId), before);
 });
 
 test("GET preserves saved drafts when canonical task observation fails", async (t) => {

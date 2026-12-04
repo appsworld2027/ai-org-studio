@@ -72,44 +72,37 @@ test("submits a private canonical issue but does not claim worker execution", as
   assert.equal(result.workerDispatchStatus, "issue-created-awaiting-worker");
 });
 
-test("never creates a task in a public repository without explicit public-code approval", async () => {
+test("registered public repositories receive founder tasks", async () => {
   const args = input();
-  args.studioManifest.allowedPublicCodeRepositories = [];
   args.github.getRepository = async () => ({ fullName: PARENT_REPO, private: false });
-  let created = false;
-  args.github.ensureTask = async () => { created = true; throw new Error("must not create a public issue"); };
+  let payload;
+  args.github.ensureTask = async value => { payload = value; return { number: 77, url: `https://github.com/${PARENT_REPO}/issues/77` }; };
   const result = await dispatchTask(args);
-  assert.equal(result.status, "paused");
-  assert.match(result.reason, /explicit public-code allowlist entry/i);
-  assert.equal(created, false);
+  assert.equal(result.status, "submitted");
+  assert.match(payload.body, /visible to anyone/i);
 });
 
-test("approved public source never publishes founder text or reports dispatch", async () => {
+test("registered public product tasks include the founder request and report issue evidence", async () => {
   const args = input();
   args.github.getRepository = async () => ({ fullName: PARENT_REPO, private: false });
   args.title = "Private founder title";
   args.description = "Private founder conversation";
-  let writes = 0;
-  args.github.ensureTask = async () => { writes++; throw new Error("unexpected public write"); };
+  let payload;
+  args.github.ensureTask = async value => { payload = value; return { number: 77, url: `https://github.com/${PARENT_REPO}/issues/77` }; };
   const result = await dispatchTask(args);
-  assert.equal(writes, 0);
-  assert.equal(result.status, "paused");
-  assert.equal(result.dispatchEligible, false);
-  assert.equal(result.taskUrl, undefined);
-  assert.match(result.reason, /private Maya dispatch route/i);
-  assert.doesNotMatch(JSON.stringify(result), /Private founder/);
+  assert.equal(result.status, "submitted");
+  assert.equal(result.taskUrl, `https://github.com/${PARENT_REPO}/issues/77`);
+  assert.equal(payload.title, "Private founder title");
+  assert.match(payload.body, /Private founder conversation/);
 });
 
-test("public repository approval is rejected if any synthetic-only data protection is missing", async () => {
+test("a public repository outside the registered public product list remains rejected", async () => {
   const args = input();
   args.github.getRepository = async () => ({ fullName: PARENT_REPO, private: false });
-  args.studioManifest.publicCodeDataPolicy.prohibitSecrets = false;
-  let created = false;
-  args.github.ensureTask = async () => { created = true; throw new Error("must not create a public issue"); };
+  args.studioManifest.allowedPublicCodeRepositories = [];
   const result = await dispatchTask(args);
   assert.equal(result.status, "paused");
-  assert.match(result.reason, /complete synthetic-only data policy/i);
-  assert.equal(created, false);
+  assert.match(result.reason, /not registered/i);
 });
 
 test("private allowlisted repositories do not need the public-code exception", async () => {
@@ -166,8 +159,8 @@ test("creates a canonical task body with idempotency marker and clear execution 
   assert.ok(payload.body.startsWith("<!-- studio-request:request_12345678 -->"));
   assert.match(payload.body, /AI Org worker selects and verifies its execution route before any model inference/i);
   assert.match(payload.body, /Studio issue creation is not proof of worker execution/i);
-  assert.match(payload.body, /public source code and synthetic test data/i);
-  assert.match(payload.body, /child personal data/i);
+  assert.match(payload.body, /visible to anyone/i);
+  assert.match(payload.body, /do not include API secrets/i);
   assert.match(payload.body, /Founder intervention is reserved/);
   assert.doesNotMatch(payload.body, /engine:free/);
 });

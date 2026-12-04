@@ -21,23 +21,16 @@ test('private allowlisted repositories are accepted after exact identity verific
   assert.equal(result.visibility, 'private');
 });
 
-test('explicitly approved public repositories are accepted for synthetic-only source work', async () => {
-  const result = await verifyProductRepositoryScope({ github: github({ fullName: repository, private: false }), studioManifest: manifest, repository });
+test('registered public product repositories are accepted without private-only or synthetic-only rules', async () => {
+  const result = await verifyProductRepositoryScope({ github: github({ fullName: repository, private: false }), studioManifest: { allowedPublicCodeRepositories: [repository] }, repository });
   assert.equal(result.allowed, true);
-  assert.equal(result.visibility, 'public-synthetic-only');
+  assert.equal(result.visibility, 'public');
 });
 
 test('public repositories are rejected when not explicitly allowlisted', async () => {
   const result = await verifyProductRepositoryScope({ github: github({ fullName: repository, private: false }), studioManifest: { ...manifest, allowedPublicCodeRepositories: [] }, repository });
   assert.equal(result.allowed, false);
-  assert.match(result.reason, /not approved/i);
-});
-
-test('public repositories are rejected when any sensitive-data exclusion is missing', async () => {
-  const unsafe = { ...manifest, publicCodeDataPolicy: { ...manifest.publicCodeDataPolicy, prohibitSecrets: false } };
-  const result = await verifyProductRepositoryScope({ github: github({ fullName: repository, private: false }), studioManifest: unsafe, repository });
-  assert.equal(result.allowed, false);
-  assert.match(result.reason, /not approved/i);
+  assert.match(result.reason, /not registered/i);
 });
 
 test('repository identity, visibility and GitHub verification must be available', async () => {
