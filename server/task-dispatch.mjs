@@ -1,5 +1,6 @@
 import { evaluateWorkerPolicy } from "./execution-policy.mjs";
 import { executeBoundedStudioTask } from "./execution-broker.mjs";
+import { verifyProductRepositoryScope } from "./repository-scope.mjs";
 import { createHash } from "node:crypto";
 
 const validRequestId = (value) =>
@@ -84,38 +85,8 @@ export async function dispatchTask({
     throw new Error("GitHub task adapter unavailable");
   }
 
-  const repositoryInfo = await github.getRepository({ repository });
-  if (
-    typeof repositoryInfo?.fullName !== "string" ||
-    repositoryInfo.fullName.toLowerCase() !== repository.toLowerCase() ||
-    typeof repositoryInfo.private !== "boolean"
-  ) {
-    return {
-      status: "paused",
-      reason: "GitHub could not verify the exact product repository identity and visibility."
-    };
-  }
-
-  // Public repositories are eligible only when this exact repository is
-  // explicitly approved for public-source + synthetic-data work. The manifest
-  // already separates this scope from confidential/private product work.
-  const publicCodeApproved = allowlistedRepository(
-    studioManifest?.allowedPublicCodeRepositories,
-    repository
-  );
-  const publicDataPolicy = studioManifest?.publicCodeDataPolicy;
-  const publicDataPolicyVerified =
-    publicDataPolicy?.scope === "public-source-code-and-synthetic-test-data-only" &&
-    publicDataPolicy.prohibitSecrets === true &&
-    publicDataPolicy.prohibitProductionCredentials === true &&
-    publicDataPolicy.prohibitCustomerPersonalData === true &&
-    publicDataPolicy.prohibitChildPersonalData === true;
-  if (repositoryInfo.private !== true && !(publicCodeApproved && publicDataPolicyVerified)) {
-    return {
-      status: "paused",
-      reason: "Public repository dispatch requires an explicit public-code allowlist entry and the complete synthetic-only data policy."
-    };
-  }
+  const repositoryScope = await verifyProductRepositoryScope({ github, studioManifest, repository });
+  if (!repositoryScope.allowed) return { status: "paused", reason: repositoryScope.reason };
 
   const slug = "studio-" + createHash("sha256").update(requestId).digest("hex");
   // Keep user content out of the machine-readable assignment line. A quoted
