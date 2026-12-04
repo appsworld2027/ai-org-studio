@@ -505,6 +505,8 @@ try {
         data.app = synthetic && mode !== "production"
           ? { kind: "preview", url: allowed, label: "Verified fixture" }
           : { kind: "production", url: live };
+        data.demo = { feature: "Synthetic fixture", url: synthetic ? allowed : live };
+        data.rows = [{ title: "Synthetic fixture", kind: "founder_test", deploy: data.demo.url }];
         if (mode === "stale") data.stale = true;
         await route.fulfill({ response, json: data });
       });
@@ -516,15 +518,23 @@ try {
       const frame = founder.locator("#appFrame");
       assert(await popout.isHidden() && !(await popout.getAttribute("href")), "pending preview has no pop-out destination");
       assert(!(await frame.getAttribute("src")), "initial live alias is never framed");
+      await founder.locator("#tab-agents").click();
+      await founder.getByText("Synthetic fixture", { exact: true }).last().waitFor();
+      assert(await founder.locator('#waiting a[href="' + live + '"], #tracks a[href="' + live + '"]').count() === 0, "board does not link to a denied preview");
+      assert(!/verified preview available/i.test(await founder.locator("#founderPreview").textContent()), "board does not claim readiness for denied preview");
+      await founder.locator("#tab-app").click();
       await founder.reload();
       await pending.waitFor();
       mode = "verified";
       await founder.selectOption("#productPick", "synthetic");
       await founder.frameLocator("#appFrame").getByText("Synthetic preview fixture").waitFor();
       assert(await popout.getAttribute("href") === allowed, "only the verified fixture gets a pop-out destination");
+      assert(await founder.locator('#waiting a[href="' + allowed + '"]').count() === 1, "board links to the admitted preview");
       mode = "stale";
       await pending.waitFor({ timeout: 5000 });
       assert(await popout.isHidden() && !(await popout.getAttribute("href")), "polling revokes the destination when verification disappears");
+      assert(await founder.locator('#waiting a[href="' + allowed + '"], #tracks a[href="' + allowed + '"]').count() === 0, "stale board removes its preview links");
+      assert(!/verified preview available/i.test(await founder.locator("#founderPreview").textContent()), "stale board withdraws preview readiness");
       mode = "production";
       await founder.selectOption("#productPick", "parent-plus");
       await pending.waitFor();
