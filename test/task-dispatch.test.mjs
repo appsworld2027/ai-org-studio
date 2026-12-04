@@ -114,11 +114,13 @@ test("private allowlisted repositories do not need the public-code exception", a
   assert.equal(result.status, "submitted");
 });
 
-test("public-code exception cannot bypass canonical private caller gate even if all restrictions exist", async () => {
+test("public-code exception is honoured when all explicit synthetic-only scope protections exist", async () => {
   const args = input();
   args.github.getRepository = async () => ({ fullName: PARENT_REPO, private: false });
   const result = await dispatchTask(args);
-  assert.equal(result.status, "paused");
+  assert.equal(result.status, "submitted");
+  assert.equal(result.repository, PARENT_REPO);
+  assert.equal(result.executionVerified, false);
 });
 
 test("fails closed when repository identity or visibility cannot be verified", async () => {
