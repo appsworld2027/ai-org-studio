@@ -368,6 +368,22 @@ try {
     assert(await ph.isVisible("#chatPane #btnSend") && await ph.isVisible("#tab-app"), "active composer and tabs visible");
     await m.close();
   });
+  await check("ST-54", "workspace tabs remain clickable beside the chat composer at narrow widths", async () => {
+    for (const width of [820, 390]) {
+      const narrow = await browser.newContext({ viewport: { width, height: 850 } });
+      try {
+        const view = await narrow.newPage();
+        await view.goto(base + "/?k=" + TOKEN);
+        for (const tab of ["app", "proto", "feedback", "agents", "changes", "garage"]) {
+          const control = view.locator("#tab-" + tab);
+          await control.click({ timeout: 5000 });
+          assert(await control.getAttribute("aria-selected") === "true", `${tab} opens at ${width}px`);
+        }
+      } finally {
+        await narrow.close();
+      }
+    }
+  });
   await check("ST-28", "sign-in status: shows who is signed in or offers the official sign-in", async () => {
     const a = await page.evaluate(() => fetch("/api/engines/claude/account").then((r) => r.json()));
     assert(typeof a.signedIn === "boolean", `claude account: ${JSON.stringify(a)}`);

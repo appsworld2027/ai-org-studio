@@ -103,7 +103,7 @@ button{cursor:pointer}
 .feed a:first-child{border-top:0}
 .feed time{color:var(--muted);font-size:12px;margin-right:8px}
 
-@media (max-width:900px){.split{grid-template-columns:1fr;grid-template-rows:55% 0 1fr}.divider{display:none}}
+@media (max-width:900px){.split{grid-template-columns:1fr;grid-template-rows:62% minmax(0,1fr)}.divider{display:none}}
 @media (prefers-reduced-motion:reduce){.av::after,.st.agent::after,.st.founder::after{animation:none}}
 
 /* ---- v1.1: product picker, Studio-drawn chat, dialogs ---- */
@@ -385,7 +385,6 @@ details.custom .row input{margin-top:0}
 @media (max-width:900px){
   .top{gap:8px;padding:6px 10px} .top .crumb#focus,.top .note{display:none}
   .top #where[data-founder],.top #founderSessionStatus:not(:empty){display:block}
-  .split{grid-template-rows:62% 0 1fr}
   .rtabs{overflow-x:auto;flex-wrap:nowrap} .rtab{flex:none}
   .glayout{grid-template-columns:1fr}
   .echat .composer-row{gap:4px} .echat .composer-row .pill{max-width:16ch}
