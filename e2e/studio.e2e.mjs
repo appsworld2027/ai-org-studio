@@ -494,6 +494,39 @@ try {
     assert(await page.isVisible("#btnAppLink2"), "founder can still choose a different app link explicitly");
     await page.unroute(boardPath);
   });
+  await check("ST-53", "hosted founder identity and sign-out are usable on mobile", async () => {
+    const context = await browser.newContext({ viewport: { width: 390, height: 720 } });
+    const founder = await context.newPage();
+    let attempts = 0;
+    try {
+      await context.route("**/api/config", async route => {
+        const response = await route.fetch();
+        await route.fulfill({ response, json: { ...await response.json(), founderLogin: "synthetic-founder" } });
+      });
+      await context.route("**/api/logout", async route => {
+        assert(route.request().method() === "POST", "sign-out uses the same-origin POST endpoint");
+        attempts++;
+        await route.fulfill(attempts === 1 ? { status: 503 } : { json: { ok: true } });
+      });
+      await context.route(base + "/", async route => {
+        if (attempts !== 2) return route.continue();
+        return route.fulfill({ contentType: "text/html", body: "<h1>Signed-out fixture</h1>" });
+      });
+      await founder.goto(base + "/?k=" + TOKEN);
+      await founder.getByText("Signed in as synthetic-founder").waitFor();
+      const signOut = founder.getByRole("button", { name: "Sign out" });
+      await signOut.click();
+      await founder.getByText("Could not sign out. Try again.").waitFor();
+      assert(await signOut.isEnabled(), "failed sign-out can be retried");
+      await signOut.click();
+      await founder.getByRole("heading", { name: "Signed-out fixture" }).waitFor();
+      assert(attempts === 2, "only the two requested sign-outs were submitted");
+    } finally {
+      await context.unrouteAll({ behavior: "wait" });
+      await context.close();
+    }
+  });
+
   await check("ST-52", "staging keeps live aliases out of startup, switching, refresh and polling", async () => {
     const context = await browser.newContext();
     const founder = await context.newPage();

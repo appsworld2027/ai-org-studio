@@ -1081,10 +1081,28 @@
     catch (err) { $("#fErr").textContent = err.message; } finally { $("#fAdd").disabled = false; }
   });
 
+  const founderLogout = $("#founderLogout");
+  founderLogout.onclick = async () => {
+    if (founderLogout.disabled) return;
+    founderLogout.disabled = true;
+    $("#founderSessionStatus").textContent = "";
+    try {
+      await api("/api/logout", { method: "POST" });
+      location.replace("/");
+    } catch {
+      $("#founderSessionStatus").textContent = "Could not sign out. Try again.";
+      founderLogout.disabled = false;
+    }
+  };
+
   // ---------- start ----------
   (async () => {
     cfg = await api("/api/config");
-    $("#where").textContent = `Private to you · ${cfg.platform.name}`;
+    $("#where").textContent = cfg.founderLogin
+      ? `Signed in as ${cfg.founderLogin}`
+      : `Private to you · ${cfg.platform.name}`;
+    $("#where").toggleAttribute("data-founder", Boolean(cfg.founderLogin));
+    founderLogout.hidden = !cfg.founderLogin;
     if (engine !== "other" && !cfg.terminals.some((t) => t.id === engine)) engine = "other";
     renderEngines();
     $("#providerPick").replaceChildren(...cfg.providers.map((p) => el("option", { value: p.id, text: p.name })));
