@@ -384,6 +384,7 @@ details.custom .row input{margin-top:0}
 .activity.offline{color:#9A5A06;background:#FBF4E6}
 @media (max-width:900px){
   .top{gap:8px;padding:6px 10px} .top .crumb#focus,.top .note{display:none}
+  .top #where[data-founder],.top #founderSessionStatus:not(:empty){display:block}
   .split{grid-template-rows:62% 0 1fr}
   .rtabs{overflow-x:auto;flex-wrap:nowrap} .rtab{flex:none}
   .glayout{grid-template-columns:1fr}
