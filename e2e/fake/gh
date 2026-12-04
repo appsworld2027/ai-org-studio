@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Only the synthetic Garage and Parent Plus fixtures are verified private.
+# Garage remains private; the registered Parent Plus test fixture is public.
 if [ "$*" = "api --hostname github.com repos/example/studio-private-fixture --jq {full_name,visibility}" ]; then
   echo '{"full_name":"example/studio-private-fixture","visibility":"private"}'
   exit 0
@@ -22,7 +22,7 @@ if [ "$1 $2 $3" = "run download 1201" ] && [ "$5" = "appsworld2027/Parent-plus-"
   exit $?
 fi
 if [ "$1" = "api" ] && [ "$2" = "repos/appsworld2027/Parent-plus-" ]; then
-  echo '{"full_name":"appsworld2027/Parent-plus-","private":true}'
+  echo '{"full_name":"appsworld2027/Parent-plus-","private":false}'
   exit 0
 fi
 [ "$1" = api ] || { echo "fake gh: unsupported $*" >&2; exit 2; }

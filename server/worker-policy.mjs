@@ -38,10 +38,10 @@ export async function readWorkerPolicy({ghJson,readManifest}) {
       freedom.paidInferenceAllowed !== false || freedom.paidFallbackAllowed !== false) {
    throw Error('Unsupported worker policy');
   }
-  return {status:'configured-unverified',dispatchEligible:false,eligibilityRequired:true,eligibilityVariable:p.eligibilityVariable,billingGuard:p.billingGuard,reason:'Provider billing eligibility, model identity, adapter qualification and runtime quota cannot be verified from the policy document alone; Studio dispatch remains disabled.',repo,ref,sha,engine:'free',builders:preferences(p.builderPreference),reviewer:routeId(p.independentReviewer)?p.independentReviewer:undefined,evaluation:preferences(p.evaluationBuilderPreference),nvidiaMode:p.nvidiaMode};
+  return {status:'configured-unverified',dispatchEligible:false,eligibilityRequired:true,eligibilityVariable:p.eligibilityVariable,billingGuard:p.billingGuard,reason:'Provider billing eligibility, model identity, adapter qualification and runtime quota cannot be verified from the policy document alone. Studio may queue an approved task; the AI Org worker must verify eligibility before inference.',repo,ref,sha,engine:'free',builders:preferences(p.builderPreference),reviewer:routeId(p.independentReviewer)?p.independentReviewer:undefined,evaluation:preferences(p.evaluationBuilderPreference),nvidiaMode:p.nvidiaMode};
  } catch { return {status:'unavailable'}; }
 }
 export function workerPolicyNote(p) {
  if (p.status !== 'configured-unverified') return 'Authoritative worker policy unavailable; background routes are unknown. Local Team recommendations do not substitute for it.';
- return 'Policy configuration is present, but dispatchEligible=false. Studio cannot verify the provider-enforced zero-charge receipt, model identity, adapter qualification or live quota; no task may be dispatched. Source '+p.repo+' @ '+p.sha+' ('+p.ref+').';
+ return 'Policy configuration is present, but model execution eligibility is not verified. Studio can submit an approved task to the canonical AI Org queue; the worker must verify provider identity, billing and adapter qualification before inference. Source '+p.repo+' @ '+p.sha+' ('+p.ref+').';
 }

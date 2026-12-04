@@ -14,13 +14,8 @@ export async function handleFounderInbox(req, res, inbox, options = {}) {
   };
 
   const dispatchEnabled = typeof options.dispatch === "function";
-  const recoveryRequired = options.requireReceiptRecovery === true;
-  const recoveryAvailable = typeof options.receiptRecovery === "function" &&
-    typeof options.receiptRecovery.verifySubmission === "function";
-  const recoveryBlocker = "Hosted founder dispatch is paused until signed receipt recovery is configured.";
   async function decisionGate(task) {
-    if (recoveryRequired && !recoveryAvailable) return { enabled: false, reason: recoveryBlocker };
-    const fallback = "Could not verify private repository and free-only worker eligibility; founder commands are paused.";
+    const fallback = "Could not verify that the product repository is authorized for the requested data scope; founder commands are paused.";
     if (typeof options.canDispatch !== "function") return { enabled: false, reason: fallback };
     try {
       const gate = await options.canDispatch();
@@ -74,14 +69,13 @@ export async function handleFounderInbox(req, res, inbox, options = {}) {
       }
     }
 
-    const recoveryReady = !recoveryRequired || recoveryAvailable;
     let gate = { enabled: dispatchEnabled, products: options.products || [], reason: "" };
-    if (recoveryReady && dispatchEnabled && typeof options.canDispatch === "function") {
+    if (dispatchEnabled && typeof options.canDispatch === "function") {
       try { gate = await options.canDispatch(); }
-      catch { gate = { enabled: false, products: [], reason: "Could not verify repository privacy; dispatch is paused." }; }
+      catch { gate = { enabled: false, products: [], reason: "Could not verify the approved product repository scope; dispatch is paused." }; }
     }
     const registered = options.products || gate?.products || [];
-    const dispatchProductIds = dispatchEnabled && gate?.enabled === true && recoveryReady
+    const dispatchProductIds = dispatchEnabled && gate?.enabled === true
       ? registered.filter(product => includesProduct(gate.products, product.id, product.repo)).map(product => product.id)
       : [];
     const enabled = dispatchProductIds.length > 0;
@@ -97,15 +91,17 @@ export async function handleFounderInbox(req, res, inbox, options = {}) {
       observationAvailable,
       products: registered,
       dispatchProductIds,
-      receiptRecoveryEnabled: recoveryAvailable,
-      receiptRecoveryRequired: recoveryRequired,
+      // Signed reservation/recovery remains diagnostic tech debt, never a
+      // prerequisite for Maya intake or Founder Inbox decisions.
+      receiptRecoveryEnabled: false,
+      receiptRecoveryRequired: false,
       executionEnabled: enabled,
-      executionReason: enabled ? "" : (!recoveryReady ? recoveryBlocker : (gate?.reason || (dispatchEnabled
-        ? "Repository privacy could not be verified; dispatch is paused."
-        : "Founder requests are saved locally; AI Org dispatch is not connected."))),
+      executionReason: enabled ? "" : (gate?.reason || (dispatchEnabled
+        ? "The approved product repository scope could not be verified; dispatch is paused."
+        : "Founder requests are saved locally; AI Org dispatch is not connected.")),
       message: enabled
         ? "Founder requests create a canonical AI Org issue; actual worker execution must be verified separately."
-        : (!recoveryReady ? recoveryBlocker : (gate?.reason || "Founder requests are saved locally; AI Org dispatch is not connected."))
+        : (gate?.reason || "Founder requests are saved locally; AI Org dispatch is not connected.")
     });
   }
 
@@ -235,19 +231,6 @@ export async function handleFounderInbox(req, res, inbox, options = {}) {
       });
     }
 
-    if (recoveryRequired && !recoveryAvailable) {
-      return respond(423, {
-        error: "Hosted founder recovery is not configured.",
-        message: recoveryBlocker,
-        executionEnabled: false,
-        receipt: {
-          disposition: "not-dispatched",
-          requestId: typeof input?.requestId === "string" ? input.requestId : "",
-          productId: typeof input?.productId === "string" ? input.productId : ""
-        }
-      });
-    }
-
     if (typeof options.resolveProduct !== "function") {
       return respond(503, { error: "Product resolver is unavailable" });
     }
@@ -260,30 +243,19 @@ export async function handleFounderInbox(req, res, inbox, options = {}) {
     if (typeof options.canDispatch === "function") {
       let gate;
       try { gate = await options.canDispatch(); }
-      catch { gate = { enabled: false, reason: "Could not verify repository privacy; dispatch is paused." }; }
+      catch { gate = { enabled: false, reason: "Could not verify the approved product repository scope; dispatch is paused." }; }
       if (gate?.enabled !== true || !includesProduct(gate.products, product.id, product.repo)) {
         return respond(423, {
           error: "Founder task dispatch is paused.",
-          message: gate?.reason || "The product repository must be private before dispatch.",
+          message: gate?.reason || "The product repository must be explicitly approved for its source and data scope before dispatch.",
           executionEnabled: false,
           receipt: { disposition: "not-dispatched", requestId: input.requestId, productId: product.id }
         });
       }
     }
 
-    if (options.receiptRecovery && (typeof options.receiptRecovery.verifySubmission !== "function" ||
-        !await options.receiptRecovery.verifySubmission(req, {
-          requestId: input.requestId, productId: product.id, ticket: input.ticket,
-        }, options.resolveProduct))) {
-      return respond(423, {
-        error: "Studio could not verify the reservation.",
-        message: "This attempt was not sent. Keep the idea as a draft and check its request status.",
-        receipt: { disposition: "not-dispatched", requestId: input.requestId, productId: product.id }
-      });
-    }
-
-    // Proofs authorize the admission check, but are not persisted in inbox
-    // state or forwarded to GitHub with the idea.
+    // The request and repository scope are persisted before canonical issue
+    // creation so an uncertain response can be reconciled by request ID.
     task = inbox.submit({
       requestId: input.requestId, title: input.title, description: input.description,
       productId: product.id, product: product.name, repository: product.repo
@@ -294,7 +266,7 @@ export async function handleFounderInbox(req, res, inbox, options = {}) {
     if (result?.status === "paused") {
       const blocked = inbox.update(task.requestId, {
         status: "blocked",
-        dispatchError: String(result.reason || "Free-only execution policy blocked dispatch").slice(0, 500)
+        dispatchError: String(result.reason || "Canonical AI Org execution policy paused the worker").slice(0, 500)
       });
       return respond(200, {
         task: blocked,

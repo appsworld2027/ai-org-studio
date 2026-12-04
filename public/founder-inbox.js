@@ -16,7 +16,7 @@
   heading.textContent = "Start with Maya";
 
   const journey = document.createElement("p");
-  journey.textContent = "Share an idea or problem. Maya is the first touchpoint: she explores the opportunity, asks questions, and prepares a feature contract. AI Org starts engineering only after you approve the agreed contract.";
+  journey.textContent = "Share an idea or problem. Maya is the first touchpoint: she explores the opportunity, asks questions, and prepares a feature contract. Your request is recorded as a GitHub issue in the selected product repository. AI Org starts engineering only after you approve the agreed contract.";
 
   const notice = document.createElement("p");
   notice.id = "founder-inbox-dispatch-status";
@@ -122,7 +122,7 @@
       return;
     }
     notice.textContent = selectionCanDispatch()
-      ? "Your idea will go to Maya first. AI Org begins engineering only after you approve the feature contract."
+      ? "Your request will be recorded in the selected product's GitHub issue tracker for Maya. AI Org begins engineering only after you approve the feature contract."
       : "You can save an idea draft now. Maya dispatch is paused: " +
         (executionReason || "the selected product is not eligible for canonical AI Org dispatch.") +
         " No agent has received a saved draft.";

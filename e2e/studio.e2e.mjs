@@ -603,17 +603,17 @@ try {
     await waitTerm(/CODEX ready \(mode=continue, product=Parent Plus\) model=gpt-5.5/);
     await page.click(".eng[data-eng=other]");
   });
-  await check("ST-23", "Team table: stays fail-closed without verified worker eligibility and separates local key status", async () => {
+  await check("ST-23", "Team table reports local route status without blocking canonical Maya intake", async () => {
     await page.click("#tab-agents");
     await page.waitForFunction(() => ["dev-coder", "rex-reviewer"].every(slug => {
       const select = document.querySelector(`#team select[data-slug="${slug}"]`);
       return select && select.disabled === true;
     }), null, { timeout: 10000 });
     const availText = await page.textContent("#teamAvail");
-    assert(/NOT VERIFIED — agent dispatch is paused/i.test(availText), `expected unverified worker banner: ${availText}`);
+    assert(/NOT VERIFIED/i.test(availText), `expected unverified local route banner: ${availText}`);
     assert(/provider eligibility remains unverified|does not prove provider billing/i.test(availText), `expected separate local key notice: ${availText}`);
     const noteText = await page.textContent("#teamNote");
-    assert(/(dispatchEligible=false|Authoritative worker policy unavailable)/i.test(noteText) && /Local key presence is displayed separately/i.test(noteText), `expected fail-closed note: ${noteText}`);
+    assert(/(dispatchEligible=false|Authoritative worker policy unavailable)/i.test(noteText) && /Studio can queue tasks for approved repositories/i.test(noteText), `expected informational worker note: ${noteText}`);
     const devChoices = await page.$$eval("#team select[data-slug=dev-coder] option", o => o.map(x => x.value));
     const rexChoices = await page.$$eval("#team select[data-slug=rex-reviewer] option", o => o.map(x => x.value));
     assert(devChoices.length === 1 && devChoices[0] === "", `dev choices must stay empty when unverified: ${devChoices}`);
@@ -655,10 +655,10 @@ try {
     await openTerm("claude"); await waitTerm(/CLAUDE ready \(mode=new, product=Demo-App\)/);
     await page.selectOption("#productPick", "parent-plus"); await waitTerm(/CLAUDE heard|CLAUDE ready/);
   });
-  await check("ST-40", "Founder Inbox dispatches an idempotent free-only task to Parent Plus", async () => {
+  await check("ST-40", "Founder Inbox dispatches one idempotent Maya task to public Parent Plus", async () => {
     const inbox = page.locator("#founder-inbox-dialog");
     const privateFixture = JSON.parse(execFileSync(join(ROOT, "e2e/fake/gh"), ["api", "repos/appsworld2027/Parent-plus-"], { encoding: "utf8" }));
-    assert(privateFixture.private === true, "fake GitHub metadata marks the registered Parent Plus fixture private");
+    assert(privateFixture.private === false, "fake GitHub metadata marks the registered Parent Plus fixture public");
     const gate = await page.evaluate(async () => {
       const response = await fetch("/api/founder-inbox");
       return { status: response.status, data: await response.json() };
@@ -678,7 +678,7 @@ try {
       await page.waitForFunction(() => [...document.querySelectorAll("#founder-inbox-product option")].some(option => option.value === "parent-plus"), null, { timeout: 8000 });
       const parentPlusOptionCount = await inbox.locator('option[value="parent-plus"]').count();
       const inboxState = await inbox.innerText();
-      assert(parentPlusOptionCount === 1, `only a GitHub-verified private product repository is dispatchable; options=${parentPlusOptionCount}; state=${inboxState}`);
+      assert(parentPlusOptionCount === 1, `registered public product repository is dispatchable; options=${parentPlusOptionCount}; state=${inboxState}`);
       await inbox.getByLabel("Product repository").selectOption("parent-plus");
       await inbox.getByLabel("Idea or problem").fill("E2E founder request");
       await inbox.getByLabel("Context and desired outcome").fill("Review the registration journey and report its top three edge cases.");
@@ -694,9 +694,10 @@ try {
       const firstIssues = JSON.parse(readFileSync(join(home, "fake-dispatched-issues.json"), "utf8"));
       assert(firstIssues.length === 1, "one GitHub issue created");
       assert(firstIssues[0].labels.some(label => label.name === "ai:discovery"), "AI discovery stage label applied");
-      assert(firstIssues[0].labels.some(label => label.name === "engine:free"), "canonical free-only engine label applied");
+      assert(!firstIssues[0].labels.some(label => label.name.startsWith("engine:")), "Studio does not force an engine; AI Org selects the route");
       assert(/^Feature slug: studio-[a-f0-9]{64}$/m.test(firstIssues[0].body), "worker has stable feature assignment");
-      assert(firstIssues[0].body.toLowerCase().includes("approved free-only ai org router") && firstIssues[0].body.toLowerCase().includes("no paid model, paid api, paid fallback"), "free-only execution constraints persisted");
+      assert(firstIssues[0].body.includes("Review the registration journey and report its top three edge cases."), "founder request reaches the public canonical issue");
+      assert(firstIssues[0].body.includes("visible to anyone"), "public issue visibility is disclosed");
       const replay = await page.evaluate(async payload => {
         const response = await fetch("/api/founder-inbox", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
         return { status: response.status, data: await response.json() };

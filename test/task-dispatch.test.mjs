@@ -66,50 +66,43 @@ test("submits a private canonical issue but does not claim worker execution", as
   assert.equal(result.repository, PARENT_REPO);
   assert.equal(result.taskNumber, 77);
   assert.equal(result.assignedRole, "maya-ai-pm");
-  assert.equal(result.engine, "free");
+  assert.equal(result.engine, "router");
   assert.equal(result.provider, "selected by the canonical AI Org router");
   assert.equal(result.executionVerified, false);
   assert.equal(result.workerDispatchStatus, "issue-created-awaiting-worker");
 });
 
-test("never creates a task in a public repository without explicit public-code approval", async () => {
+test("registered public repositories receive founder tasks", async () => {
   const args = input();
-  args.studioManifest.allowedPublicCodeRepositories = [];
   args.github.getRepository = async () => ({ fullName: PARENT_REPO, private: false });
-  let created = false;
-  args.github.ensureTask = async () => { created = true; throw new Error("must not create a public issue"); };
+  let payload;
+  args.github.ensureTask = async value => { payload = value; return { number: 77, url: `https://github.com/${PARENT_REPO}/issues/77` }; };
   const result = await dispatchTask(args);
-  assert.equal(result.status, "paused");
-  assert.match(result.reason, /explicit public-code allowlist entry/i);
-  assert.equal(created, false);
+  assert.equal(result.status, "submitted");
+  assert.match(payload.body, /visible to anyone/i);
 });
 
-test("approved public source never publishes founder text or reports dispatch", async () => {
+test("registered public product tasks include the founder request and report issue evidence", async () => {
   const args = input();
   args.github.getRepository = async () => ({ fullName: PARENT_REPO, private: false });
   args.title = "Private founder title";
   args.description = "Private founder conversation";
-  let writes = 0;
-  args.github.ensureTask = async () => { writes++; throw new Error("unexpected public write"); };
+  let payload;
+  args.github.ensureTask = async value => { payload = value; return { number: 77, url: `https://github.com/${PARENT_REPO}/issues/77` }; };
   const result = await dispatchTask(args);
-  assert.equal(writes, 0);
-  assert.equal(result.status, "paused");
-  assert.equal(result.dispatchEligible, false);
-  assert.equal(result.taskUrl, undefined);
-  assert.match(result.reason, /private Maya dispatch route/i);
-  assert.doesNotMatch(JSON.stringify(result), /Private founder/);
+  assert.equal(result.status, "submitted");
+  assert.equal(result.taskUrl, `https://github.com/${PARENT_REPO}/issues/77`);
+  assert.equal(payload.title, "Private founder title");
+  assert.match(payload.body, /Private founder conversation/);
 });
 
-test("public repository approval is rejected if any synthetic-only data protection is missing", async () => {
+test("a public repository outside the registered public product list remains rejected", async () => {
   const args = input();
   args.github.getRepository = async () => ({ fullName: PARENT_REPO, private: false });
-  args.studioManifest.publicCodeDataPolicy.prohibitSecrets = false;
-  let created = false;
-  args.github.ensureTask = async () => { created = true; throw new Error("must not create a public issue"); };
+  args.studioManifest.allowedPublicCodeRepositories = [];
   const result = await dispatchTask(args);
   assert.equal(result.status, "paused");
-  assert.match(result.reason, /complete synthetic-only data policy/i);
-  assert.equal(created, false);
+  assert.match(result.reason, /not registered/i);
 });
 
 test("private allowlisted repositories do not need the public-code exception", async () => {
@@ -152,7 +145,7 @@ test("product policy inheritance is explicit and never overrides an explicit dis
   assert.equal((await dispatchTask(disabledProduct)).status, "paused");
 });
 
-test("creates a task body with idempotency marker and complete free-only data policy", async () => {
+test("creates a canonical task body with idempotency marker and clear execution boundary", async () => {
   const args = input();
   let payload;
   args.github.ensureTask = async value => {
@@ -161,13 +154,13 @@ test("creates a task body with idempotency marker and complete free-only data po
   };
   await dispatchTask(args);
   assert.equal(payload.repository, PARENT_REPO);
-  assert.deepEqual(payload.labels, ["ai:discovery", "engine:free"]);
+  assert.deepEqual(payload.labels, ["ai:discovery"]);
   assert.match(payload.body, /^Feature slug: studio-[a-f0-9]{64}$/m);
   assert.ok(payload.body.startsWith("<!-- studio-request:request_12345678 -->"));
-  assert.match(payload.body, /approved free-only AI Org router/i);
-  assert.match(payload.body, /no paid model, paid API, paid fallback/i);
-  assert.match(payload.body, /public source code and synthetic test data/i);
-  assert.match(payload.body, /child personal data/i);
+  assert.match(payload.body, /AI Org worker selects and verifies its execution route before any model inference/i);
+  assert.match(payload.body, /Studio issue creation is not proof of worker execution/i);
+  assert.match(payload.body, /visible to anyone/i);
+  assert.match(payload.body, /do not include API secrets/i);
   assert.match(payload.body, /Founder intervention is reserved/);
   assert.doesNotMatch(payload.body, /engine:free/);
 });
@@ -179,7 +172,7 @@ test("rejects repositories not explicitly allowlisted", async () => {
   );
 });
 
-test("does not dispatch when either Studio or product free-only policy is disabled", async () => {
+test("does not queue when Studio or product execution is explicitly disabled", async () => {
   const disabledStudio = input();
   disabledStudio.studioManifest = {
     ...disabledStudio.studioManifest,
@@ -190,35 +183,33 @@ test("does not dispatch when either Studio or product free-only policy is disabl
   const disabledProduct = input();
   disabledProduct.productManifest.executionPolicy = {
     ...policy.executionPolicy,
-    allowPaidFallback: true
+    enabled: false
   };
   assert.equal((await dispatchTask(disabledProduct)).status, "paused");
 });
 
-test("does not dispatch when provider eligibility is unverified even if an engine is configured", async () => {
+test("queues the canonical task while provider eligibility is unverified; worker admission remains separate", async () => {
   const args = input();
   args.providerEligibilityVerified = false;
-  let created = false;
-  args.github.ensureTask = async () => { created = true; throw new Error("must not create a task"); };
   const result = await dispatchTask(args);
-  assert.equal(result.status, "paused");
-  assert.match(result.reason, /zero-charge eligibility is unverified/i);
-  assert.equal(created, false);
+  assert.equal(result.status, "submitted");
+  assert.equal(result.executionVerified, false);
+  assert.equal(result.workerDispatchStatus, "issue-created-awaiting-worker");
 });
 
-test("does not dispatch by default when provider eligibility and engine availability are unknown", async () => {
+test("queues the canonical task when provider eligibility and engine availability are unknown", async () => {
   const args = input();
   delete args.providerEligibilityVerified;
   delete args.availableEngines;
   const result = await dispatchTask(args);
-  assert.equal(result.status, "paused");
-  assert.match(result.reason, /zero-charge eligibility is unverified/i);
+  assert.equal(result.status, "submitted");
+  assert.equal(result.executionVerified, false);
 });
 
-test("does not dispatch when the free engine is unavailable", async () => {
+test("queues the canonical task when local free-engine availability is unknown", async () => {
   const args = input();
   args.availableEngines = { free: false };
-  assert.equal((await dispatchTask(args)).status, "paused");
+  assert.equal((await dispatchTask(args)).status, "submitted");
 });
 
 test("requires a GitHub adapter and valid task fields", async () => {

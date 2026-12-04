@@ -1,5 +1,6 @@
 import { evaluateWorkerPolicy } from "./execution-policy.mjs";
 import { executeBoundedStudioTask } from "./execution-broker.mjs";
+import { verifyProductRepositoryScope } from "./repository-scope.mjs";
 import { createHash } from "node:crypto";
 
 const validRequestId = (value) =>
@@ -35,39 +36,42 @@ export async function dispatchTask({
     throw new Error("Repository is not allowlisted for product dispatch");
   }
 
-  if (requestedEngine === "free" && providerEligibilityVerified !== true) {
-    return { status: "paused", dispatchEligible: false, reason: "Provider-enforced zero-charge eligibility is unverified; no task was submitted." };
+  // Studio owns founder intake and canonical issue creation. It must not duplicate
+  // the AI Org worker's provider/billing admission gate before the task even exists.
+  // The canonical worker verifies model eligibility before any inference.
+  if (studioManifest?.executionPolicy?.enabled === false) {
+    return { status: "paused", dispatchEligible: false, reason: "Studio task intake is disabled by its manifest." };
+  }
+  if (!productManifest || typeof productManifest !== "object") {
+    return { status: "paused", dispatchEligible: false, reason: "Product manifest is unavailable." };
+  }
+  if (productManifest.executionPolicy?.enabled === false) {
+    return { status: "paused", dispatchEligible: false, reason: "Product execution is explicitly disabled by its manifest." };
+  }
+  if (!productManifest.executionPolicy && !(
+    Array.isArray(studioManifest?.inheritProductExecutionPolicyFor) &&
+    allowlistedRepository(studioManifest.inheritProductExecutionPolicyFor, repository)
+  )) {
+    return { status: "paused", dispatchEligible: false, reason: "Product execution policy is missing and inheritance is not approved." };
   }
 
-  const studioPolicy = evaluateWorkerPolicy({
+  // A direct bounded Studio broker call still requires its own engine admission.
+  const studioPolicy = broker ? evaluateWorkerPolicy({
     manifest: studioManifest,
     requestedEngine,
     availableEngines,
     workerReady,
     isolatedBrokerReady
-  });
-  if (!studioPolicy.allowed) return { status: "paused", dispatchEligible: false, reason: studioPolicy.reason };
-
-  let productPolicy;
-  if (productManifest && typeof productManifest === "object" && productManifest.executionPolicy) {
-    productPolicy = evaluateWorkerPolicy({
-      manifest: productManifest,
-      requestedEngine,
-      availableEngines,
-      workerReady,
-      isolatedBrokerReady
-    });
-  } else if (
-    productManifest && typeof productManifest === "object" &&
-    Array.isArray(studioManifest?.inheritProductExecutionPolicyFor) &&
-    allowlistedRepository(studioManifest.inheritProductExecutionPolicyFor, repository)
-  ) {
-    // Explicitly approved inheritance for products whose manifest predates executionPolicy.
-    productPolicy = studioPolicy;
-  } else {
-    return { status: "paused", dispatchEligible: false, reason: "Product execution policy is missing and inheritance is not approved" };
+  }) : null;
+  if (broker && !studioPolicy.allowed) {
+    return { status: "paused", dispatchEligible: false, reason: studioPolicy.reason };
   }
-  if (!productPolicy.allowed) return { status: "paused", reason: productPolicy.reason };
+  const productPolicy = broker && productManifest.executionPolicy
+    ? evaluateWorkerPolicy({ manifest: productManifest, requestedEngine, availableEngines, workerReady, isolatedBrokerReady })
+    : studioPolicy;
+  if (broker && !productPolicy?.allowed) {
+    return { status: "paused", dispatchEligible: false, reason: productPolicy?.reason || "Product execution policy is unavailable." };
+  }
 
   if (
     typeof title !== "string" || !title.trim() || title.length > 200 ||
@@ -81,48 +85,8 @@ export async function dispatchTask({
     throw new Error("GitHub task adapter unavailable");
   }
 
-  const repositoryInfo = await github.getRepository({ repository });
-  if (
-    typeof repositoryInfo?.fullName !== "string" ||
-    repositoryInfo.fullName.toLowerCase() !== repository.toLowerCase() ||
-    typeof repositoryInfo.private !== "boolean"
-  ) {
-    return {
-      status: "paused",
-      reason: "GitHub could not verify the exact product repository identity and visibility."
-    };
-  }
-
-  // Public repositories are eligible only when this exact repository is
-  // explicitly approved for public-source + synthetic-data work. The manifest
-  // already separates this scope from confidential/private product work.
-  const publicCodeApproved = allowlistedRepository(
-    studioManifest?.allowedPublicCodeRepositories,
-    repository
-  );
-  const publicDataPolicy = studioManifest?.publicCodeDataPolicy;
-  const publicDataPolicyVerified =
-    publicDataPolicy?.scope === "public-source-code-and-synthetic-test-data-only" &&
-    publicDataPolicy.prohibitSecrets === true &&
-    publicDataPolicy.prohibitProductionCredentials === true &&
-    publicDataPolicy.prohibitCustomerPersonalData === true &&
-    publicDataPolicy.prohibitChildPersonalData === true;
-  if (repositoryInfo.private !== true && !(publicCodeApproved && publicDataPolicyVerified)) {
-    return {
-      status: "paused",
-      reason: "Public repository dispatch requires an explicit public-code allowlist entry and the complete synthetic-only data policy."
-    };
-  }
-
-  // Permission to read public source never authorizes publishing a founder's draft.
-  // This adapter creates issues in the source repository and has no private intake.
-  if (repositoryInfo.private === false) {
-    return {
-      status: "paused",
-      dispatchEligible: false,
-      reason: "Public source is approved, but the private Maya dispatch route is not available yet. No public GitHub issue was created."
-    };
-  }
+  const repositoryScope = await verifyProductRepositoryScope({ github, studioManifest, repository });
+  if (!repositoryScope.allowed) return { status: "paused", reason: repositoryScope.reason };
 
   const slug = "studio-" + createHash("sha256").update(requestId).digest("hex");
   // Keep user content out of the machine-readable assignment line. A quoted
@@ -139,13 +103,13 @@ export async function dispatchTask({
     instruction,
     "",
     "## Execution constraints",
-    "- Approved free-only AI Org router; every model must be on a verified zero-cost allowlist.",
-    "- No paid model, paid API, paid fallback, subscription login or automatic upgrade.",
-    "- Public repository work is limited to public source code and synthetic test data.",
-    "- Never send secrets, production credentials, customer personal data or child personal data to hosted model providers.",
+    "- Studio creates the canonical task; the AI Org worker selects and verifies its execution route before any model inference.",
+    "- Studio issue creation is not proof of worker execution, provider eligibility or billing; verify the worker receipt separately.",
+    "- This founder task is stored in a GitHub issue and is visible to anyone who can access the product repository.",
+    "- Do not include API secrets, tokens, passwords or production credentials in task content.",
     "- AI Org owns planning, orchestration, implementation, independent QA and repair.",
     "- Routine engineering, tests, retries, PR creation and preview deployment proceed autonomously under repository policy.",
-    "- Founder intervention is reserved for strategy changes, material product risk and release to general users.",
+    "- Founder intervention is reserved for material strategy changes and risks requiring human-only authority; routine verified releases proceed autonomously.",
     "- Completion requires test evidence and an independent review; do not claim success from generated code alone."
   ].join("\n");
 
@@ -154,7 +118,7 @@ export async function dispatchTask({
     requestId,
     title: taskTitle,
     body,
-    labels: [stage, `engine:${studioPolicy.engine}`]
+    labels: broker ? [stage, `engine:${studioPolicy.engine}`] : [stage]
   });
 
   if (!Number.isInteger(task?.number) || task.number <= 0 || typeof task?.url !== "string" || task.url.toLowerCase() !== `https://github.com/${repository.toLowerCase()}/issues/${task.number}`) {
@@ -199,7 +163,7 @@ export async function dispatchTask({
     taskUrl: task.url,
     requestId,
     assignedRole,
-    engine: studioPolicy.engine,
+    engine: "router",
     provider: "selected by the canonical AI Org router",
     model: "selected by the canonical AI Org router",
     workerDispatchStatus: "issue-created-awaiting-worker",
