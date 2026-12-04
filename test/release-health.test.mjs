@@ -64,5 +64,18 @@ test("evaluateDeliveryLanes detects overlapping path ownership and reports unver
 test("Studio branch-policy.yml calls AI Org shared reusable workflow", () => {
   const wf = readFileSync(new URL("../.github/workflows/branch-policy.yml", import.meta.url), "utf8");
   assert.match(wf, /appsworld2027\/parent-plus-ai-org\/\.github\/workflows\/reusable-branch-policy\.yml@main/);
-  assert.match(wf, /max_branches_per_tool:\s*3/);
+  assert.doesNotMatch(wf, /max_branches_per_tool/);
+});
+
+test("Studio allows autonomous verified merge and production release without removing data protections", () => {
+  const manifest = JSON.parse(readFileSync(new URL("../.ai-org/manifest.json", import.meta.url), "utf8"));
+  assert.equal(manifest.governance.autoMerge, true);
+  assert.equal(manifest.executionPolicy.allowProductionDeployment, true);
+  assert.equal(manifest.protectedActions.includes("production"), false);
+  assert.match(manifest.governance.approvalRule, /No routine task-level or per-release founder approvals/);
+  assert.equal(manifest.executionPolicy.requirePrivateRepositoriesForConfidentialCode, true);
+  assert.equal(manifest.publicCodeDataPolicy.prohibitSecrets, true);
+  assert.equal(manifest.publicCodeDataPolicy.prohibitProductionCredentials, true);
+  assert.equal(manifest.publicCodeDataPolicy.prohibitCustomerPersonalData, true);
+  assert.equal(manifest.publicCodeDataPolicy.prohibitChildPersonalData, true);
 });

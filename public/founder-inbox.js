@@ -16,9 +16,10 @@
   heading.textContent = "Start with Maya";
 
   const journey = document.createElement("p");
-  journey.textContent = "Share an idea or problem. Maya is the first touchpoint: she explores the opportunity, asks questions, and prepares a feature contract. AI Org starts engineering only after you approve the agreed contract.";
+  journey.textContent = "Share an idea or problem. Maya is the first touchpoint: she explores the opportunity, asks questions, and prepares a feature contract. Your request is recorded as a GitHub issue in the selected product repository. AI Org starts engineering only after you approve the agreed contract.";
 
   const notice = document.createElement("p");
+  notice.id = "founder-inbox-dispatch-status";
   notice.setAttribute("role", "status");
 
   const form = document.createElement("form");
@@ -58,6 +59,7 @@
   submit.textContent = "Start Maya discovery";
   submit.type = "submit";
   submit.disabled = true;
+  submit.setAttribute("aria-describedby", notice.id);
 
   const save = document.createElement("button");
   save.textContent = "Save idea draft";
@@ -66,6 +68,11 @@
   const status = document.createElement("p");
   status.setAttribute("role", "status");
   status.setAttribute("aria-live", "polite");
+
+  const retry = document.createElement("button");
+  retry.type = "button";
+  retry.textContent = "Retry loading Founder Inbox";
+  retry.hidden = true;
 
   const tasks = document.createElement("section");
   const tasksHeading = document.createElement("h3");
@@ -82,8 +89,8 @@
   close.type = "button";
   close.onclick = () => dialog.close();
 
-  form.append(productLabel, product, titleLabel, title, descriptionLabel, description, save, submit);
-  dialog.append(heading, journey, notice, form, status, tasks, conversation, close);
+  form.append(productLabel, product, titleLabel, title, descriptionLabel, description, save, submit, notice);
+  dialog.append(heading, journey, form, status, retry, tasks, conversation, close);
   ideaButton.after(button);
   document.body.append(dialog);
 
@@ -96,21 +103,39 @@
   let executionReason = "";
   let dispatchProductIds = new Set();
   let submissionInFlight = false;
-  const selectionCanDispatch = () => executionEnabled && dispatchProductIds.has(product.value);
+  let inboxLoadState = "idle";
+  const selectionCanDispatch = () => inboxLoadState === "ready" && executionEnabled && dispatchProductIds.has(product.value);
   function updateDispatchControls() {
     submit.disabled = submissionInFlight || !selectionCanDispatch();
-    save.disabled = submissionInFlight || !products.length;
-    product.disabled = submissionInFlight || !products.length;
+    save.disabled = submissionInFlight || inboxLoadState !== "ready" || !products.length;
+    product.disabled = save.disabled;
     title.disabled = submissionInFlight;
     description.disabled = submissionInFlight;
+    if (inboxLoadState !== "ready") {
+      notice.textContent = inboxLoadState === "loading"
+        ? "Loading registered products and ideas…"
+        : "Reload Founder Inbox before saving or starting discovery.";
+      return;
+    }
+    if (!products.length) {
+      notice.textContent = "Register a product before saving an idea or starting discovery.";
+      return;
+    }
     notice.textContent = selectionCanDispatch()
-      ? "Your idea will go to Maya first. AI Org begins engineering only after you approve the feature contract."
+      ? "Your request will be recorded in the selected product's GitHub issue tracker for Maya. AI Org begins engineering only after you approve the feature contract."
       : "You can save an idea draft now. Maya dispatch is paused: " +
         (executionReason || "the selected product is not eligible for canonical AI Org dispatch.") +
         " No agent has received a saved draft.";
     notice.textContent += " Saved drafts are backed up in this browser; avoid secrets or using a shared browser.";
   }
-  product.addEventListener("change", updateDispatchControls);
+  product.addEventListener("change", () => {
+    // A founder can explicitly choose another product for a new copy.
+    if (reusedDraft && product.value !== reusedDraft.productId) {
+      pendingId = null;
+      reusedDraft = null;
+    }
+    updateDispatchControls();
+  });
   let currentTask = null;
   let reusedDraft = null;
   let conversationGeneration = 0;
@@ -225,7 +250,12 @@
       typeof value.ticket === "string" && value.ticket.length <= 1024 && /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]{43}$/.test(value.ticket);
   }
 
-  function renderTask(task) {
+  function registeredDraftProduct(task) {
+    const repository = typeof task?.repository === "string" ? task.repository.toLowerCase() : "";
+    return repository && products.find(entry => entry.id === task.productId && entry.repo.toLowerCase() === repository);
+  }
+
+  function renderTask(task, observationAvailable) {
     const item = document.createElement("article");
     item.style.cssText = "padding:12px 0;border-bottom:1px solid #999";
 
@@ -242,7 +272,7 @@
         (task.status === "receipt-confirmed" ? "GitHub receipt only" :
           (!task.githubIssueNumber ? "Not sent to Maya" : "Discovery owner: Maya (execution verified separately)")),
       "Engine policy: " + (task.engine || task.enginePolicy || "free-only"),
-      task.executionVerified ? "Execution verified" : "Delivery not yet verified"
+      task.executionVerified && observationAvailable ? "Execution verified" : "Delivery not yet verified"
     ].join(" · ");
     item.append(name, details);
 
@@ -294,15 +324,34 @@
     }
 
     if (task.status === "draft") {
+      const savedIdea = document.createElement("details");
+      const summary = document.createElement("summary");
+      summary.textContent = "View saved draft";
+      const context = document.createElement("p");
+      context.textContent = task.description || "";
+      savedIdea.append(summary, context);
+      item.append(savedIdea);
+
       const reuse = document.createElement("button");
       reuse.type = "button";
       reuse.textContent = "Reuse draft";
+      reuse.disabled = !registeredDraftProduct(task);
+      if (reuse.disabled) {
+        const reason = document.createElement("p");
+        reason.textContent = "This draft’s original product repository is no longer registered. You can view the saved draft, but Studio will not send it to another product.";
+        item.append(reason);
+      }
       reuse.onclick = () => {
         if (consumedDraftIds().has(task.requestId)) {
           status.textContent = "This draft already has a confirmed submission. Reopen Founder Inbox.";
           return;
         }
-        if (products.some(entry => entry.id === task.productId)) product.value = task.productId;
+        const original = registeredDraftProduct(task);
+        if (!original) {
+          status.textContent = "The draft’s original product repository is unavailable. The saved draft was not changed.";
+          return;
+        }
+        product.value = original.id;
         updateDispatchControls();
         title.value = task.title || "";
         description.value = task.description || "";
@@ -368,6 +417,12 @@
     renderProducts(data.products, data.executionEnabled, data.dispatchProductIds, data.executionReason);
 
     tasks.replaceChildren(tasksHeading);
+    if (data.observationAvailable === false) {
+      const observation = document.createElement("p");
+      observation.setAttribute("role", "status");
+      observation.textContent = "Live Maya status is unavailable. Your saved ideas are still available below.";
+      tasks.append(observation);
+    }
     const serverTasks = Array.isArray(data.tasks) ? data.tasks : [];
     const combined = new Map(serverTasks.map(task => [task.requestId, task]));
     const resolved = new Set();
@@ -400,7 +455,7 @@
         });
       }
     }
-    for (const task of combined.values()) renderTask(task);
+    for (const task of combined.values()) renderTask(task, data.observationAvailable !== false);
     return resolved;
   }
 
@@ -598,17 +653,35 @@
     }
   }
 
-  button.onclick = ideaButton.onclick = async () => {
-    showInbox();
+  async function loadInbox() {
+    if (inboxLoadState === "loading") return;
+    inboxLoadState = "loading";
     status.textContent = "";
+    retry.hidden = true;
+    tasks.replaceChildren(tasksHeading);
+    updateDispatchControls();
+    try {
+      await refresh();
+      inboxLoadState = "ready";
+    } catch (error) {
+      inboxLoadState = "failed";
+      status.textContent = error.message;
+      retry.hidden = false;
+    } finally {
+      updateDispatchControls();
+    }
+  }
+
+  retry.onclick = loadInbox;
+  button.onclick = ideaButton.onclick = () => {
+    showInbox();
+    void loadInbox();
     dialog.showModal();
-    try { await refresh(); }
-    catch (error) { status.textContent = error.message; }
   };
 
   form.onsubmit = async event => {
     event.preventDefault();
-    if (submissionInFlight) return;
+    if (submissionInFlight || inboxLoadState !== "ready") return;
     if (!product.value) {
       status.textContent = "Select a registered product before saving or starting discovery.";
       return;
@@ -620,6 +693,11 @@
     const selectedProduct = products.find(item => item.id === product.value);
     if (!selectedProduct) {
       status.textContent = "Select a registered product before saving or starting discovery.";
+      return;
+    }
+
+    if (reusedDraft && !registeredDraftProduct(reusedDraft)) {
+      status.textContent = "The draft’s original product repository is unavailable. Choose a product explicitly before making a new copy.";
       return;
     }
 

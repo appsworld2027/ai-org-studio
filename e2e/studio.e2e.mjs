@@ -368,6 +368,22 @@ try {
     assert(await ph.isVisible("#chatPane #btnSend") && await ph.isVisible("#tab-app"), "active composer and tabs visible");
     await m.close();
   });
+  await check("ST-54", "workspace tabs remain clickable beside the chat composer at narrow widths", async () => {
+    for (const width of [820, 390]) {
+      const narrow = await browser.newContext({ viewport: { width, height: 850 } });
+      try {
+        const view = await narrow.newPage();
+        await view.goto(base + "/?k=" + TOKEN);
+        for (const tab of ["app", "proto", "feedback", "agents", "changes", "garage"]) {
+          const control = view.locator("#tab-" + tab);
+          await control.click({ timeout: 5000 });
+          assert(await control.getAttribute("aria-selected") === "true", `${tab} opens at ${width}px`);
+        }
+      } finally {
+        await narrow.close();
+      }
+    }
+  });
   await check("ST-28", "sign-in status: shows who is signed in or offers the official sign-in", async () => {
     const a = await page.evaluate(() => fetch("/api/engines/claude/account").then((r) => r.json()));
     assert(typeof a.signedIn === "boolean", `claude account: ${JSON.stringify(a)}`);
@@ -478,6 +494,106 @@ try {
     assert(await page.isVisible("#btnAppLink2"), "founder can still choose a different app link explicitly");
     await page.unroute(boardPath);
   });
+  await check("ST-53", "hosted founder identity and sign-out are usable on mobile", async () => {
+    const context = await browser.newContext({ viewport: { width: 390, height: 720 } });
+    const founder = await context.newPage();
+    let attempts = 0;
+    try {
+      await context.route("**/api/config", async route => {
+        const response = await route.fetch();
+        await route.fulfill({ response, json: { ...await response.json(), founderLogin: "synthetic-founder" } });
+      });
+      await context.route("**/api/logout", async route => {
+        assert(route.request().method() === "POST", "sign-out uses the same-origin POST endpoint");
+        attempts++;
+        await route.fulfill(attempts === 1 ? { status: 503 } : { json: { ok: true } });
+      });
+      await context.route(base + "/", async route => {
+        if (attempts !== 2) return route.continue();
+        return route.fulfill({ contentType: "text/html", body: "<h1>Signed-out fixture</h1>" });
+      });
+      await founder.goto(base + "/?k=" + TOKEN);
+      await founder.getByText("Signed in as synthetic-founder").waitFor();
+      const signOut = founder.getByRole("button", { name: "Sign out" });
+      await signOut.click();
+      await founder.getByText("Could not sign out. Try again.").waitFor();
+      assert(await signOut.isEnabled(), "failed sign-out can be retried");
+      await signOut.click();
+      await founder.getByRole("heading", { name: "Signed-out fixture" }).waitFor();
+      assert(attempts === 2, "only the two requested sign-outs were submitted");
+    } finally {
+      await context.unrouteAll({ behavior: "wait" });
+      await context.close();
+    }
+  });
+
+  await check("ST-52", "staging keeps live aliases out of startup, switching, refresh and polling", async () => {
+    const context = await browser.newContext();
+    const founder = await context.newPage();
+    const live = "https://live.example.test/";
+    const allowed = "https://preview.example.test/";
+    let liveRequests = 0;
+    let mode = "production";
+    const config = "**/api/config";
+    const boardRoute = "**/api/products/*/board";
+    try {
+      await context.route(live, route => { liveRequests++; return route.abort(); });
+      await context.route(allowed, route => route.fulfill({ body: "Synthetic preview fixture" }));
+      await context.route(config, async route => {
+        const response = await route.fetch();
+        const data = await response.json();
+        const product = { ...data.products[0], productionUrl: live };
+        data.products = [product, { ...product, id: "synthetic", name: "Synthetic fixture" }];
+        data.stagingPreviews = true;
+        await route.fulfill({ response, json: data });
+      });
+      await context.route(boardRoute, async route => {
+        const response = await route.fetch({ url: base + "/api/products/parent-plus/board" });
+        const data = await response.json();
+        const synthetic = route.request().url().endsWith("/synthetic/board");
+        data.app = synthetic && mode !== "production"
+          ? { kind: "preview", url: allowed, label: "Verified fixture" }
+          : { kind: "production", url: live };
+        data.demo = { feature: "Synthetic fixture", url: synthetic ? allowed : live };
+        data.rows = [{ title: "Synthetic fixture", kind: "founder_test", deploy: data.demo.url }];
+        if (mode === "stale") data.stale = true;
+        await route.fulfill({ response, json: data });
+      });
+      await founder.goto(base + "/?k=" + TOKEN);
+      await founder.locator("#tab-app").click();
+      const pending = founder.getByText("Verified staging preview pending");
+      await pending.waitFor();
+      const popout = founder.locator("#openTab");
+      const frame = founder.locator("#appFrame");
+      assert(await popout.isHidden() && !(await popout.getAttribute("href")), "pending preview has no pop-out destination");
+      assert(!(await frame.getAttribute("src")), "initial live alias is never framed");
+      await founder.locator("#tab-agents").click();
+      await founder.getByText("Synthetic fixture", { exact: true }).last().waitFor();
+      assert(await founder.locator('#waiting a[href="' + live + '"], #tracks a[href="' + live + '"]').count() === 0, "board does not link to a denied preview");
+      assert(!/verified preview available/i.test(await founder.locator("#founderPreview").textContent()), "board does not claim readiness for denied preview");
+      await founder.locator("#tab-app").click();
+      await founder.reload();
+      await pending.waitFor();
+      mode = "verified";
+      await founder.selectOption("#productPick", "synthetic");
+      await founder.frameLocator("#appFrame").getByText("Synthetic preview fixture").waitFor();
+      assert(await popout.getAttribute("href") === allowed, "only the verified fixture gets a pop-out destination");
+      assert(await founder.locator('#waiting a[href="' + allowed + '"]').count() === 1, "board links to the admitted preview");
+      mode = "stale";
+      await pending.waitFor({ timeout: 5000 });
+      assert(await popout.isHidden() && !(await popout.getAttribute("href")), "polling revokes the destination when verification disappears");
+      assert(await founder.locator('#waiting a[href="' + allowed + '"], #tracks a[href="' + allowed + '"]').count() === 0, "stale board removes its preview links");
+      assert(!/verified preview available/i.test(await founder.locator("#founderPreview").textContent()), "stale board withdraws preview readiness");
+      mode = "production";
+      await founder.selectOption("#productPick", "parent-plus");
+      await pending.waitFor();
+      assert(!(await frame.getAttribute("src")) && liveRequests === 0, "no live alias requested during startup, refresh, switch or polling");
+    } finally {
+      await context.unrouteAll({ behavior: "wait" });
+      await context.close();
+    }
+  });
+
   await check("ST-22", "Claude Code: model and thinking picker above the screen restarts it with the choice", async () => {
     await openTerm("claude"); await page.waitForSelector("#tModel option[value=opus]", { state: "attached" });
     await page.selectOption("#tModel", "opus"); await page.selectOption("#tEffort", "high"); await page.click("#tApply");
@@ -487,17 +603,17 @@ try {
     await waitTerm(/CODEX ready \(mode=continue, product=Parent Plus\) model=gpt-5.5/);
     await page.click(".eng[data-eng=other]");
   });
-  await check("ST-23", "Team table: stays fail-closed without verified worker eligibility and separates local key status", async () => {
+  await check("ST-23", "Team table reports local route status without blocking canonical Maya intake", async () => {
     await page.click("#tab-agents");
     await page.waitForFunction(() => ["dev-coder", "rex-reviewer"].every(slug => {
       const select = document.querySelector(`#team select[data-slug="${slug}"]`);
       return select && select.disabled === true;
     }), null, { timeout: 10000 });
     const availText = await page.textContent("#teamAvail");
-    assert(/NOT VERIFIED — agent dispatch is paused/i.test(availText), `expected unverified worker banner: ${availText}`);
+    assert(/NOT VERIFIED/i.test(availText), `expected unverified local route banner: ${availText}`);
     assert(/provider eligibility remains unverified|does not prove provider billing/i.test(availText), `expected separate local key notice: ${availText}`);
     const noteText = await page.textContent("#teamNote");
-    assert(/(dispatchEligible=false|Authoritative worker policy unavailable)/i.test(noteText) && /Local key presence is displayed separately/i.test(noteText), `expected fail-closed note: ${noteText}`);
+    assert(/(dispatchEligible=false|Authoritative worker policy unavailable)/i.test(noteText) && /Studio can queue tasks for approved repositories/i.test(noteText), `expected informational worker note: ${noteText}`);
     const devChoices = await page.$$eval("#team select[data-slug=dev-coder] option", o => o.map(x => x.value));
     const rexChoices = await page.$$eval("#team select[data-slug=rex-reviewer] option", o => o.map(x => x.value));
     assert(devChoices.length === 1 && devChoices[0] === "", `dev choices must stay empty when unverified: ${devChoices}`);
@@ -539,10 +655,10 @@ try {
     await openTerm("claude"); await waitTerm(/CLAUDE ready \(mode=new, product=Demo-App\)/);
     await page.selectOption("#productPick", "parent-plus"); await waitTerm(/CLAUDE heard|CLAUDE ready/);
   });
-  await check("ST-40", "Founder Inbox dispatches an idempotent free-only task to Parent Plus", async () => {
+  await check("ST-40", "Founder Inbox dispatches one idempotent Maya task to public Parent Plus", async () => {
     const inbox = page.locator("#founder-inbox-dialog");
     const privateFixture = JSON.parse(execFileSync(join(ROOT, "e2e/fake/gh"), ["api", "repos/appsworld2027/Parent-plus-"], { encoding: "utf8" }));
-    assert(privateFixture.private === true, "fake GitHub metadata marks the registered Parent Plus fixture private");
+    assert(privateFixture.private === false, "fake GitHub metadata marks the registered Parent Plus fixture public");
     const gate = await page.evaluate(async () => {
       const response = await fetch("/api/founder-inbox");
       return { status: response.status, data: await response.json() };
@@ -562,7 +678,7 @@ try {
       await page.waitForFunction(() => [...document.querySelectorAll("#founder-inbox-product option")].some(option => option.value === "parent-plus"), null, { timeout: 8000 });
       const parentPlusOptionCount = await inbox.locator('option[value="parent-plus"]').count();
       const inboxState = await inbox.innerText();
-      assert(parentPlusOptionCount === 1, `only a GitHub-verified private product repository is dispatchable; options=${parentPlusOptionCount}; state=${inboxState}`);
+      assert(parentPlusOptionCount === 1, `registered public product repository is dispatchable; options=${parentPlusOptionCount}; state=${inboxState}`);
       await inbox.getByLabel("Product repository").selectOption("parent-plus");
       await inbox.getByLabel("Idea or problem").fill("E2E founder request");
       await inbox.getByLabel("Context and desired outcome").fill("Review the registration journey and report its top three edge cases.");
@@ -578,9 +694,10 @@ try {
       const firstIssues = JSON.parse(readFileSync(join(home, "fake-dispatched-issues.json"), "utf8"));
       assert(firstIssues.length === 1, "one GitHub issue created");
       assert(firstIssues[0].labels.some(label => label.name === "ai:discovery"), "AI discovery stage label applied");
-      assert(firstIssues[0].labels.some(label => label.name === "engine:free"), "canonical free-only engine label applied");
+      assert(!firstIssues[0].labels.some(label => label.name.startsWith("engine:")), "Studio does not force an engine; AI Org selects the route");
       assert(/^Feature slug: studio-[a-f0-9]{64}$/m.test(firstIssues[0].body), "worker has stable feature assignment");
-      assert(firstIssues[0].body.toLowerCase().includes("approved free-only ai org router") && firstIssues[0].body.toLowerCase().includes("no paid model, paid api, paid fallback"), "free-only execution constraints persisted");
+      assert(firstIssues[0].body.includes("Review the registration journey and report its top three edge cases."), "founder request reaches the public canonical issue");
+      assert(firstIssues[0].body.includes("visible to anyone"), "public issue visibility is disclosed");
       const replay = await page.evaluate(async payload => {
         const response = await fetch("/api/founder-inbox", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
         return { status: response.status, data: await response.json() };
@@ -890,6 +1007,145 @@ try {
       await founder.getByRole("heading", {name: "Fictional draft", exact: true}).first().waitFor();
       assert(await founder.getByRole("heading", {name: "Fictional draft", exact: true}).count() === 2, "both drafts recover after reload");
     } finally { await isolated.close(); }
+  });
+
+  await check("ST-49", "saved drafts cannot silently move to a replaced product repository", async () => {
+    const isolated = await browser.newContext();
+    const founder = await isolated.newPage();
+    const other = { id: "other", name: "Different product", repo: "example/other-product" };
+    const formerly = { id: "original", name: "Replacement product", repo: "example/replacement" };
+    const drafts = [{
+      requestId: "missing-original-request", productId: "missing", product: "Retired product",
+      repository: "example/retired", status: "draft", title: "Retired idea", description: "Retired original context."
+    }, {
+      requestId: "remapped-original-request", productId: "original", product: "Original product",
+      repository: "example/original", status: "draft", title: "Remapped idea", description: "Remapped original context."
+    }, {
+      requestId: "allowed-original-request", productId: "other", product: other.name,
+      repository: "EXAMPLE/OTHER-PRODUCT", status: "draft", title: "Matching idea", description: "Matching original context."
+    }];
+    let postCount = 0;
+    try {
+      await isolated.route("**/api/founder-inbox", async route => {
+        if (route.request().method() === "POST") { postCount++; return route.abort(); }
+        return route.fulfill({ json: { tasks: drafts, products: [other, formerly], executionEnabled: true, dispatchProductIds: [other.id, formerly.id] } });
+      });
+      await founder.goto(base + "/?k=" + TOKEN);
+      await founder.locator("#startFounderIdea").click();
+      const idea = founder.getByLabel("Idea or problem");
+      const product = founder.getByLabel("Product repository");
+      for (const draft of drafts.slice(0, 2)) {
+        const card = founder.locator("article").filter({ hasText: draft.title });
+        await card.getByText(/original product repository is no longer registered/i).waitFor();
+        assert(await card.getByRole("button", { name: "Reuse draft" }).isDisabled(), "nonmatching repository cannot be reused");
+        await card.getByText("View saved draft", { exact: true }).click();
+        assert(await card.getByText(draft.description, { exact: true }).isVisible(), "original draft remains readable");
+        assert(await idea.inputValue() === "", "unavailable draft never fills active product form");
+        assert(await product.inputValue() === other.id, "current product selection was not changed silently");
+      }
+      const allowed = founder.locator("article").filter({ hasText: drafts[2].title });
+      await allowed.getByRole("button", {name: "Reuse draft"}).click();
+      assert(await idea.inputValue() === drafts[2].title, "same repository with different case can still be reused");
+      assert(postCount === 0, "read-only viewing and reuse cause no workflow or draft mutation");
+    } finally {
+      await isolated.close();
+    }
+  });
+
+  await check("ST-50", "reusing a draft on a narrow screen keeps the Maya blocker beside the action", async () => {
+    const isolated = await browser.newContext({ viewport: { width: 390, height: 720 } });
+    const founder = await isolated.newPage();
+    const product = { id: "synthetic", name: "Synthetic product", repo: "example/synthetic" };
+    const blocker = "Signed receipt recovery is not configured.";
+    const draft = {
+      requestId: "held-mobile-draft", productId: product.id, product: product.name,
+      repository: product.repo, status: "draft", title: "A fictional idea", description: "Synthetic draft for the blocked Maya control."
+    };
+    let postCount = 0;
+    try {
+      await isolated.route("**/api/founder-inbox", async route => {
+        if (route.request().method() === "POST") { postCount++; return route.abort(); }
+        return route.fulfill({ json: {
+          products: [product], tasks: [draft], executionEnabled: false, dispatchProductIds: [],
+          executionReason: blocker
+        } });
+      });
+      await founder.goto(base + "/?k=" + TOKEN);
+      await founder.locator("#startFounderIdea").click();
+      const inbox = founder.locator("#founder-inbox-dialog");
+      await inbox.getByRole("button", { name: "Reuse draft" }).click();
+      assert(await inbox.getByLabel("Idea or problem").inputValue() === draft.title, "draft is restored");
+      assert(await inbox.getByText(/this draft is ready to reuse/i).isVisible(), "draft guidance still appears");
+      const start = inbox.getByRole("button", { name: "Start Maya discovery" });
+      assert(await start.isDisabled(), "live discovery remains blocked");
+      assert(await inbox.getByRole("button", { name: "Save idea draft" }).isEnabled(), "draft-only action remains available");
+      const noticeId = await start.getAttribute("aria-describedby");
+      assert(noticeId === "founder-inbox-dispatch-status", "the action names its programmatic explanation");
+      const notice = inbox.locator("form > button + #" + noticeId);
+      await notice.scrollIntoViewIfNeeded();
+      assert(await notice.isVisible() && (await notice.textContent()).includes(blocker), "the exact blocker is next to the actions");
+      assert(postCount === 0, "opening and reusing a draft sends no mutation");
+    } finally {
+      await isolated.close();
+    }
+  });
+
+  await check("ST-51", "Maya waits for registered products and can retry a failed load", async () => {
+    const isolated = await browser.newContext({ viewport: { width: 390, height: 720 } });
+    const founder = await isolated.newPage();
+    let releaseFirstLoad;
+    const firstLoad = new Promise(resolve => { releaseFirstLoad = resolve; });
+    let loads = 0;
+    let mutations = 0;
+    try {
+      await isolated.route("**/api/founder-inbox", async route => {
+        if (route.request().method() !== "GET") {
+          mutations++;
+          return route.abort();
+        }
+        if (++loads === 1) {
+          await firstLoad;
+          return route.fulfill({ status: 503 });
+        }
+        return route.fulfill({ json: {
+          products: [{ id: "synthetic", name: "Synthetic product", repo: "example/synthetic" }],
+          tasks: [{
+            requestId: "observation-outage-draft", productId: "synthetic", product: "Synthetic product",
+            repository: "example/synthetic", status: "draft", title: "Saved idea", description: "Synthetic draft"
+          }],
+          observationAvailable: false,
+          executionEnabled: false,
+          dispatchProductIds: [],
+          executionReason: "Signed receipt recovery is unavailable."
+        } });
+      });
+      await founder.goto(base + "/?k=" + TOKEN);
+      await founder.locator("#startFounderIdea").click();
+      const inbox = founder.locator("#founder-inbox-dialog");
+      const save = inbox.getByRole("button", { name: "Save idea draft" });
+      const start = inbox.getByRole("button", { name: "Start Maya discovery" });
+      const product = inbox.getByLabel("Product repository");
+      assert(await inbox.getByText("Loading registered products and ideas…").isVisible(), "loading is explained");
+      assert(await save.isDisabled() && await start.isDisabled() && await product.isDisabled(), "controls wait for verified products");
+      releaseFirstLoad();
+
+      const retry = inbox.getByRole("button", { name: "Retry loading Founder Inbox" });
+      await retry.waitFor();
+      assert(await inbox.getByText("Could not load Founder Inbox.").isVisible(), "load failure is explained");
+      assert(await save.isDisabled() && await start.isDisabled(), "mutations stay disabled after the failure");
+      await retry.click();
+      await product.locator('option[value="synthetic"]').waitFor({ state: "attached" });
+      assert(await save.isEnabled() && await product.isEnabled(), "registered product allows draft saving");
+      assert(await start.isDisabled(), "retry does not lift the dispatch hold");
+      assert(await inbox.getByText(/Signed receipt recovery is unavailable/).isVisible(), "dispatch blocker remains visible");
+      assert(await inbox.getByText(/live Maya status is unavailable/i).isVisible(), "separates the observation outage from draft availability");
+      await inbox.getByRole("button", { name: "Reuse draft" }).click();
+      assert(await inbox.getByLabel("Idea or problem").inputValue() === "Saved idea", "saved draft remains reusable");
+      assert(loads === 2 && mutations === 0, "opening and retrying send only the two intended reads");
+    } finally {
+      releaseFirstLoad();
+      await isolated.close();
+    }
   });
 
   await check("ST-14", "keyboard: tabs reachable with arrow keys, visible focus", async () => {

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { hostedSignInSettings, makeHostedSignIn } from "../server/hosted-signin.mjs";
+import { hostedSignInSettings, makeHostedSignIn, stagingOpenAccessEnabled } from "../server/hosted-signin.mjs";
 import { readFileSync } from "node:fs";
 
 const baseEnv = {
@@ -9,6 +9,18 @@ const baseEnv = {
   STUDIO_GITHUB_CLIENT_SECRET: "client-secret",
   STUDIO_SESSION_SECRET: "s".repeat(32),
 };
+
+test("open unauthenticated access is limited to the named non-production Render staging service", () => {
+  const staging = {
+    STUDIO_STAGING_OPEN_ACCESS: "true",
+    RENDER_SERVICE_NAME: "ai-org-studio-test",
+    RENDER_EXTERNAL_URL: "https://ai-org-studio-test.onrender.com",
+  };
+  assert.equal(stagingOpenAccessEnabled(staging), true);
+  assert.equal(stagingOpenAccessEnabled({ ...staging, RENDER_SERVICE_NAME: "ai-org-studio" }), false);
+  assert.equal(stagingOpenAccessEnabled({ ...staging, RENDER_EXTERNAL_URL: "https://ai-org-studio.onrender.com" }), false);
+  assert.equal(stagingOpenAccessEnabled({ ...staging, STUDIO_STAGING_OPEN_ACCESS: "false" }), false);
+});
 
 test("hosted sign-in requires a valid explicit founder allowlist", () => {
   assert.ok(hostedSignInSettings(baseEnv).invalid.includes("STUDIO_GITHUB_USER_IDS"));

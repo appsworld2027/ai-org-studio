@@ -29,6 +29,7 @@ import { createFounderRecoveryActions } from "./founder-recovery-actions.mjs";
 import { makeRuntimeObserver, makeRuntimeCheckpointStore } from "./runtime-status.mjs";
 import { createGithubTaskAdapter } from "./github-task-adapter.mjs";
 import { dispatchTask } from "./task-dispatch.mjs";
+import { verifyProductRepositoryScope } from "./repository-scope.mjs";
 
 import { makeConnectors, CATALOG } from "./connectors.mjs";
 import { openApps } from "./mcp-client.mjs";
@@ -43,7 +44,7 @@ import { evaluateWorkerPolicy } from "./execution-policy.mjs";
 import { STUDIO_CAPABILITY_PACKS } from "./execution-broker.mjs";
 import { readWorkerPolicy, workerPolicyNote } from "./worker-policy.mjs";
 import { makeHostedTest } from "./hosted-test.mjs";
-import { makeHostedSignIn } from "./hosted-signin.mjs";
+import { makeHostedSignIn, stagingOpenAccessEnabled } from "./hosted-signin.mjs";
 import { legacyEnginesEnabled } from "./legacy-engine-policy.mjs";
 import { evaluateQualityEvidence } from "./quality-evidence.mjs";
 import { makeNotificationCenter } from "./notifications.mjs";
@@ -74,9 +75,12 @@ const garage = makeGarage({ dir: expand(process.env.STUDIO_GARAGE || "~/studio-g
 const connectors = makeConnectors({ dir: store.dir, root: resolve(dirname(fileURLToPath(import.meta.url)), ".."), log: (...a) => console.log(new Date().toISOString().slice(11, 19), ...a) });
 const settings = (() => { try { return JSON.parse(readFileSync(process.env.STUDIO_CONFIG || join(ROOT, "studio.config.json"), "utf8")); } catch { return {}; } })();
 const hosted = process.env.STUDIO_HOSTED_FULL === "true";
+const stagingOpenAccess = hosted && stagingOpenAccessEnabled(process.env);
+const stagingPreviews = process.env.STUDIO_STAGING_PREVIEWS === "true";
+const syntheticPreviewRepo = process.env.STUDIO_STAGING_PREVIEW_REPO?.trim().toLowerCase();
 const hostedEnv = { ...process.env };
 const hostedCompanion = hosted ? makeHostedTest({ env: hostedEnv }) : null;
-const hostedSignIn = hosted ? makeHostedSignIn({
+const hostedSignIn = hosted && !stagingOpenAccess ? makeHostedSignIn({
   env: hostedEnv,
   request: fetch,
   api: async (path, { token }) => {
@@ -89,7 +93,7 @@ const hostedSignIn = hosted ? makeHostedSignIn({
     return response.json();
   },
 }) : null;
-if (hosted && !hostedSignIn.configured) throw Error("Full Studio GitHub sign-in settings are incomplete");
+if (hosted && !stagingOpenAccess && !hostedSignIn.configured) throw Error("Full Studio GitHub sign-in settings are incomplete");
 const PORT = Number(process.env.STUDIO_PORT || (hosted && process.env.PORT) || settings.port || 8484);
 const HOST = process.env.STUDIO_HOST || "0.0.0.0";
 const TOKEN = process.env.STUDIO_TOKEN || randomBytes(18).toString("base64url");
@@ -105,10 +109,11 @@ if (!store.products.raw().length && Array.isArray(settings.products)) for (const
 // ---------- auth: a random key in the first URL, then an HttpOnly cookie ----------
 const COOKIE = "studio_key";
 const same = (a = "", b = "") => a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
-const cookieOk = (req) => { if (hostedSignIn) return Boolean(hostedSignIn.user(req)); const m = (req.headers.cookie || "").match(new RegExp(`(?:^|;\\s*)${COOKIE}=([^;]+)`)); return !!m && same(m[1], TOKEN); };
+const cookieOk = (req) => { if (stagingOpenAccess) return true; if (hostedSignIn) return Boolean(hostedSignIn.user(req)); const m = (req.headers.cookie || "").match(new RegExp(`(?:^|;\\s*)${COOKIE}=([^;]+)`)); return !!m && same(m[1], TOKEN); };
 // Cross-site protection for WebSockets and state-changing requests. Proxies (Cloud Shell, Codespaces) may rewrite Host.
 function originOk(req) {
   const o = req.headers.origin; if (!o) return false;
+  if (stagingOpenAccess) return o === new URL(process.env.RENDER_EXTERNAL_URL).origin && req.headers["sec-fetch-site"] !== "cross-site";
   if (hostedSignIn) return o === hostedSignIn.origin && req.headers["sec-fetch-site"] !== "cross-site";
   let host; try { host = new URL(o).host; } catch { return false; }
   const pub = publicUrl(PORT); let pubHost = ""; try { pubHost = new URL(pub).host; } catch { /* none */ }
@@ -241,7 +246,14 @@ async function loadBoard(p) {
   const b = buildBoard({ backlog, issues, mergedPulls, mergedChecks, expectedBase: p.baseBranch || null, runs: wr, previews, protectedPreviews, jobs, checks });
   b.roster = rosterFrom({ rows: b.rows, working: b.working, comments: comments || [] });
   b.workflowEvidence = workflowEvidenceFrom(wr, jobDetails);
-  return { ...b, aiOrg: issues.some((i) => i.labels.some((l) => String(l.name).startsWith("ai:"))) || mergedPulls.length > 0 || backlog.length > 0, feed: feedFrom(comments), app: appTarget({ productionUrl: p.productionUrl, demo: b.demo, previewPending: b.previewProtectionPending }), updatedAt: new Date().toISOString() };
+  const app = appTarget({
+    productionUrl: p.productionUrl,
+    demo: b.demo,
+    previewPending: b.previewProtectionPending,
+    stagingPreviews,
+    syntheticPreviewProduct: Boolean(syntheticPreviewRepo && p.repo.toLowerCase() === syntheticPreviewRepo)
+  });
+  return { ...b, aiOrg: issues.some((i) => i.labels.some((l) => String(l.name).startsWith("ai:"))) || mergedPulls.length > 0 || backlog.length > 0, feed: feedFrom(comments), app, updatedAt: new Date().toISOString() };
 }
 async function board(p) {
   const c = boards.get(p.id) || { at: 0, data: null, error: null, pending: null }; boards.set(p.id, c);
@@ -333,7 +345,7 @@ async function teamPlan(p) {
     })),
     rows, error, workerPolicy,
     preferredEngine: saved.preferredEngine || "",
-    note: workerPolicyNote(workerPolicy) + " Local key presence is displayed separately and never establishes provider-enforced zero-charge billing, model identity, adapter qualification or worker dispatch eligibility; Founder Inbox dispatch remains disabled."
+    note: workerPolicyNote(workerPolicy) + " Studio can queue tasks for approved repositories; the canonical AI Org worker verifies provider eligibility before inference. Local key presence is not proof of worker execution or billing."
   };
 }
 function workerPolicyFor(p, requestedEngine = "free") {
@@ -501,7 +513,7 @@ const server = http.createServer(async (req, res) => {
   try {
     const url = new URL(req.url, "http://x"), path = url.pathname;
     if (path === "/healthz") return send(res, 200, "ok");
-    if (hostedSignIn) {
+    if (hosted) {
       if (path === "/web-test" || path === "/hosted-test.css" || path === "/hosted-test.js" ||
           path === "/api/quality" || path === "/api/logout" || path === "/api/features" ||
           path.startsWith("/api/features/") || path.startsWith("/pilot/")) {
@@ -509,14 +521,14 @@ const server = http.createServer(async (req, res) => {
         hostedCompanion.emit("request", req, res);
         return;
       }
-      if (req.method === "GET" && ["/auth/github", "/auth/github/callback"].includes(path)) {
+      if (!stagingOpenAccess && req.method === "GET" && ["/auth/github", "/auth/github/callback"].includes(path)) {
         const result = path.endsWith("/callback") ? await hostedSignIn.complete(req, url.searchParams) : hostedSignIn.begin();
         return send(res, 302, "", "text/plain", result);
       }
-      if (!cookieOk(req) && path === "/" && req.method === "GET") {
+      if (!stagingOpenAccess && !cookieOk(req) && path === "/" && req.method === "GET") {
         return send(res, 200, '<!doctype html><meta charset="utf-8"><title>AI Org Studio</title><link rel="stylesheet" href="/signin.css"><main><h1>AI Org Studio</h1><a href="/auth/github">Sign in with GitHub</a></main>', "text/html; charset=utf-8");
       }
-      if (req.method === "GET" && path === "/signin.css") return send(res, 200, readFileSync(join(ROOT,"public/hosted-test.css")), "text/css");
+      if (!stagingOpenAccess && req.method === "GET" && path === "/signin.css") return send(res, 200, readFileSync(join(ROOT,"public/hosted-test.css")), "text/css");
     }
     // The key may arrive as ?k=… or, when typed after Cloud Shell's own "?authuser=0", as "?authuser=0?k=…".
     const k = url.searchParams.get("k") || (String(req.url).match(/[?&]k=([A-Za-z0-9_-]{16,})/) || [])[1] || "";
@@ -596,37 +608,16 @@ if (req.method === "GET") {
         claimDir: join(store.dir, "dispatch-claims"),
         run: async (args) => JSON.parse(await gh(args))
       });
-      const workerAvailability = async (product) => {
-        if (process.env.NODE_ENV !== "production" && process.env.STUDIO_TEST_MODE === "1" && process.env.STUDIO_TEST_FREE_WORKER_AVAILABLE === "1") {
-          return { eligible: true, status: "test-eligible", reason: "" };
-        }
-        const policy = await readWorkerPolicy({
-          ghJson,
-          readManifest: () => readFileSync(join(product.dir, ".ai-org", "manifest.json"), "utf8")
-        });
-        return { eligible: policy.dispatchEligible === true, status: policy.status, reason: workerPolicyNote(policy) };
-      };
+      const verifyProductRepositoryScopeForProduct = (product) =>
+        verifyProductRepositoryScope({ github, studioManifest, repository: product.repo });
       const canDispatch = async () => {
         const verified = [];
         const blockers = [];
         if (!allowedProducts.length) blockers.push("No allowlisted product repository is registered.");
         for (const product of allowedProducts) {
-          let worker = { eligible: false, reason: "Authoritative worker policy could not be verified." };
-          let repositoryInfo = null;
-          try { worker = await workerAvailability(product); }
-          catch (error) { worker.reason = "Worker policy lookup failed: " + String(error.message || error).slice(0, 180); }
-          try { repositoryInfo = await github.getRepository({ repository: product.repo }); }
-          catch { blockers.push(product.name + ": could not verify repository privacy for " + product.repo + "."); }
-
-          if (!worker.eligible) {
-            blockers.push(product.name + ": " + (worker.reason || "provider-enforced zero-charge worker eligibility is unverified; dispatch is paused."));
-          }
-          if (repositoryInfo && repositoryInfo.private !== true) {
-            blockers.push(product.name + ": repository is public; current external product-caller policy requires a private repository.");
-          }
-          if (worker.eligible && repositoryInfo?.private === true) {
-            verified.push({ id: product.id, name: product.name, repo: product.repo });
-          }
+          const scope = await verifyProductRepositoryScopeForProduct(product);
+          if (scope.allowed) verified.push({ id: product.id, name: product.name, repo: product.repo });
+          else blockers.push(product.name + ": " + scope.reason);
         }
         return {
           enabled: verified.length > 0,
@@ -636,7 +627,6 @@ if (req.method === "GET") {
       };
       return await handleFounderInbox(req, res, founderInbox, {
         receiptRecovery,
-        requireReceiptRecovery: hostedSignIn?.configured === true,
         observeTasks: observeRuntime,
         getConversation: (task) => github.getIssueConversation({
           repository: task.repository,
@@ -647,10 +637,8 @@ if (req.method === "GET") {
           const product = allowedProducts.find(p => p.id === task.productId &&
             String(p.repo || "").toLowerCase() === String(task.repository || "").toLowerCase());
           if (!product) throw new Error("Founder decision target is not an allowlisted product.");
-          const worker = await workerAvailability(product);
-          if (!worker.eligible) throw new Error(worker.reason || "Verified zero-charge worker eligibility is required.");
-          const repositoryInfo = await github.getRepository({ repository: product.repo });
-          if (repositoryInfo?.private !== true) throw new Error("External product-caller policy requires a verified private repository.");
+          const scope = await verifyProductRepositoryScopeForProduct(product);
+          if (!scope.allowed) throw new Error(scope.reason);
           return github.addIssueComment({
             repository: product.repo,
             issueNumber: task.githubIssueNumber,
@@ -664,12 +652,12 @@ if (req.method === "GET") {
         resolveProduct: (id) => {
           if (id) { const selected = store.products.get(id); return selected && allowedRepositorySet.has(String(selected.repo || "").toLowerCase()) ? selected : null; }
           const defaultId = process.env.STUDIO_DEFAULT_PRODUCT_ID || settings.defaultProductId;
-          if (defaultId) { const selected = store.products.get(defaultId); return selected && allowedRepositories.includes(selected.repo) ? selected : null; }
+          if (defaultId) { const selected = store.products.get(defaultId); return selected && allowedRepositorySet.has(String(selected.repo || "").toLowerCase()) ? selected : null; }
           return allowedProducts.length === 1 ? allowedProducts[0] : null;
         },
         dispatch: async ({ task, product }) => {
-          const worker = await workerAvailability(product);
-          if (!worker.eligible) throw new Error(worker.reason || "Provider-enforced zero-charge eligibility is unverified; task dispatch is paused.");
+          const scope = await verifyProductRepositoryScopeForProduct(product);
+          if (!scope.allowed) throw new Error(scope.reason);
           const productManifestPath = join(product.dir, ".ai-org", "manifest.json");
           let productManifest;
           try { productManifest = JSON.parse(readFileSync(productManifestPath, "utf8")); }
@@ -683,8 +671,6 @@ if (req.method === "GET") {
             title: task.title,
             description: task.description,
             requestId: task.requestId,
-            availableEngines: { free: worker.eligible },
-            providerEligibilityVerified: worker.eligible,
             github
           });
         }
@@ -692,7 +678,8 @@ if (req.method === "GET") {
     }
 
     if (path === "/api/config") return json(res, 200, {
-      platform: platform(), workspace: WORKSPACE,
+      platform: platform(), workspace: WORKSPACE, stagingPreviews,
+      founderLogin: hostedSignIn?.user(req)?.login ?? null,
       products: products().map((p) => ({ id: p.id, name: p.name, repo: p.repo, productionUrl: p.productionUrl, baseBranch: p.baseBranch || "", prototypes: (p.prototypes || []).map((f) => f.split("/").pop()), ready: existsSync(p.dir) })),
       terminals: Object.entries(TERMINAL).map(([id, e]) => ({ id, name: e.name })),
       providers: publicProviders(store.keys.all()).filter((x) => x.id === "custom" || providerAllowed(x.id, process.env, x.base)), boardRefreshMs: Number(process.env.STUDIO_POLL_MS || 30000),

@@ -48,7 +48,7 @@ The North Star is a working, independently verified product delivered by AI Org 
 
 ### Product-agnostic scope
 
-Any GitHub repository may be added for local inspection and preview. That does **not** grant canonical worker dispatch. Current dispatch admission is allowlisted and requires a private, authorized product repository plus a current, independently verified free-worker receipt. The current Parent Plus public repository does not satisfy the private-repository dispatch gate. Do not weaken that gate to make the button work.
+Any GitHub repository may be added for local inspection and preview. Canonical Maya intake is available for registered product repositories, including public source repositories. Creating an issue is not proof that a worker started. Provider identity, billing, terms, worker isolation and independent qualification remain launch debt and display as unknown until evidenced; they do not block development task creation.
 
 ## 4. Required lifecycle states
 

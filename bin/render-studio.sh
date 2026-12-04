@@ -3,6 +3,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 root="$PWD"
 export STUDIO_HOSTED_FULL=true
+export STUDIO_STAGING_PREVIEWS=true
 export STUDIO_GH="$root/.render-bin/gh"
 export GH_TOKEN="${STUDIO_ACTIONS_TOKEN:-}"
 export STUDIO_HOME="${STUDIO_HOME:-/tmp/ai-org-full-studio}"

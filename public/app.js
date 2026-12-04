@@ -492,7 +492,7 @@
   const TABS = ["app", "proto", "feedback", "agents", "changes", "garage"];
   // Pop out: the app in its own Chrome window (a named window, reused), so F12 DevTools shows only the app.
   $("#openTab").addEventListener("click", (e) => { if (!["app", "proto"].includes(tab)) return; e.preventDefault(); window.open($("#openTab").href, "studio-app", "popup,width=430,height=900"); });
-  $("#btnReload").onclick = () => { const f = tab === "proto" ? $("#protoFrame") : $("#appFrame"); const s = f.getAttribute("src"); if (s) { f.src = "about:blank"; setTimeout(() => (f.src = s), 50); } };
+  $("#btnReload").onclick = () => { const f = tab === "proto" ? $("#protoFrame") : $("#appFrame"); const s = f.getAttribute("src"); if (s) f.src = s; };
   // ---------- Garage ----------
   async function loadGarage() {
     const d = await api(`/api/products/${product.id}/garage`).catch(() => ({ ready: false, files: [] }));
@@ -580,9 +580,11 @@
     if (p === "garage") loadGarage();
     if (p === "feedback") loadFeedback();
     const href = p === "app" ? lastAppUrl : p === "proto" ? $("#protoFrame").getAttribute("src") : ["changes", "garage", "feedback"].includes(p) ? "" : `https://github.com/${product.repo}/issues?q=is%3Aopen+label%3Aai%3A*`;
-    $("#openTab").hidden = !href; if (href) $("#openTab").href = href;
+    $("#openTab").hidden = !href;
+    if (href) $("#openTab").href = href;
+    else $("#openTab").removeAttribute("href");
     $("#openTab").textContent = p === "agents" ? "Open on GitHub" : "Pop out";
-    $("#btnAppLink").hidden = p !== "app";
+    $("#btnAppLink").hidden = p !== "app" || cfg.stagingPreviews === true;
     $("#btnReload").hidden = $("#btnFlag").hidden = !["app", "proto"].includes(p);
   }
   document.querySelectorAll(".rtab").forEach((b) => b.addEventListener("click", () => showTab(b.dataset.pane)));
@@ -592,6 +594,22 @@
   });
   function setApp(app) {
     const banner = $("#appBanner");
+    if (cfg.stagingPreviews && app?.kind !== "preview") {
+      $("#appFrame").hidden = true;
+      $("#appFrame").removeAttribute("src");
+      $("#appEmpty").hidden = false;
+      $("#appEmptyTitle").textContent = "Verified staging preview pending";
+      $("#appEmptyMessage").textContent = "A registered synthetic product needs an access-verified preview for its exact candidate.";
+      $("#btnAppLink2").hidden = true;
+      banner.hidden = true;
+      lastAppUrl = "";
+      if (tab === "app") {
+        $("#openTab").hidden = true;
+        $("#openTab").removeAttribute("href");
+      }
+      return;
+    }
+    $("#btnAppLink2").hidden = false;
     if (!app || app.kind === "none") { $("#appFrame").hidden = true; $("#appFrame").removeAttribute("src"); $("#appEmpty").hidden = false; $("#appEmptyTitle").textContent = "No app link yet"; $("#appEmptyMessage").textContent = "When the product is on Vercel (or any https address), add its link and it appears here. Until then, use the Prototype tab."; $("#btnAppLink2").textContent = "Add the app link"; banner.hidden = true; lastAppUrl = ""; if (tab === "app") $("#openTab").hidden = true; return; }
     if (app.kind === "preview_pending") {
       $("#appFrame").hidden = true; $("#appFrame").removeAttribute("src"); $("#appEmpty").hidden = false;
@@ -638,6 +656,11 @@
   const ago = (iso) => { const m = Math.round((Date.now() - Date.parse(iso)) / 60000); return m < 1 ? "now" : m < 60 ? `${m} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : new Date(iso).toLocaleDateString(); };
   function renderBoard(b) {
     board = b;
+    const previewEvidenceCurrent = !b.stale && !b.error;
+    const app = cfg.stagingPreviews && !previewEvidenceCurrent ? null : b.app;
+    const previewLinkAllowed = url => Boolean(url && previewEvidenceCurrent &&
+      (!cfg.stagingPreviews || (app?.kind === "preview" && app.url === url)));
+    const demo = previewLinkAllowed(b.demo?.url) ? b.demo : null;
     const st = $("#boardStatus");
     st.className = "statusline" + (b.error ? " err" : "");
     st.textContent = b.error ? `Agent status could not refresh (${b.error}). Showing what was last loaded at ${new Date(b.updatedAt).toLocaleTimeString()}.` : `Live from GitHub · updated ${new Date(b.updatedAt).toLocaleTimeString()}`;
@@ -648,7 +671,7 @@
       .map(([label, count]) => el("div", {}, el("dt", { text: label }), el("dd", { text: String(count) }))));
     $("#founderReportedDone").hidden = !reportedDone && !mergedUnverified;
     $("#founderReportedDone").textContent = [reportedDone ? `${reportedDone} backlog item(s) are marked done, but none count as completed without verified integration evidence.` : "", mergedUnverified ? `${mergedUnverified} merged PR(s) await intended-parent or post-merge verification.` : ""].filter(Boolean).join(" ");
-    $("#founderPreview").textContent = b.demo ? `Verified preview available for ${b.demo.feature}` : b.previewPending ? `${b.previewPending} founder-test PR(s) have no verified preview` : "No verified founder-test preview";
+    $("#founderPreview").textContent = demo ? `Verified preview available for ${demo.feature}` : b.previewPending ? `${b.previewPending} founder-test PR(s) have no verified preview` : "No verified founder-test preview";
     const quality = $("#founderQuality");
     quality.replaceChildren(...b.quality.map((r) => el("li", {}, el("a", { href: r.url, target: "_blank", rel: "noopener",
       text: `${r.name} · ${r.conclusion || "unavailable"}${r.commit ? ` · ${r.commit.slice(0, 7)}` : ""}` }))));
@@ -692,12 +715,12 @@
       }
     }
     const badge = $("#workingBadge"); badge.hidden = !b.working.length; badge.textContent = `${b.working.length} active workflow links`;
-    $("#waitingWrap").hidden = !b.decisions.length && !b.demo;
+    $("#waitingWrap").hidden = !b.decisions.length && !demo;
     $("#waiting").replaceChildren(...b.decisions.map((item) => el("div", { class: "wait" },
       el("a", { href: item.url, target: "_blank", rel: "noopener", text: item.title }),
       el("small", { text: item.assignees.length ? `Assigned to ${item.assignees.join(", ")}` : "Decision owner unavailable" }))));
-    if (b.demo) $("#waiting").append(el("div", { class: "wait" },
-      el("a", { href: b.demo.url, target: "_blank", rel: "noopener", text: `Test preview for ${b.demo.feature}` })));
+    if (demo) $("#waiting").append(el("div", { class: "wait" },
+      el("a", { href: demo.url, target: "_blank", rel: "noopener", text: `Test preview for ${demo.feature}` })));
     const t = $("#tracks"); t.replaceChildren();
     t.append(el("div", { class: "trk head", role: "row" }, el("div", { role: "columnheader", text: "Feature" }), ...b.stages.map((s) => el("div", { role: "columnheader", text: s.name }))));
     for (const r of b.rows) {
@@ -709,14 +732,15 @@
       });
       const sub = r.kind === "queued" ? "queued on the backlog" : r.kind === "done" ? "verified integration" : r.kind === "reported_done" ? "Backlog marked done — integration not verified" : r.kind === "merged_unverified" ? `Merged into ${r.integration?.base || "unknown parent"} · post-merge checks ${r.integration?.checks || "unknown"} · ${r.integration?.reason || "verification pending"}` : `${r.who} · ${KIND[r.kind]}`;
       const tests = r.tests ? `Tests ${r.tests.passed}/${r.tests.total} passed${r.tests.failed ? `, ${r.tests.failed} failed` : ""}${r.tests.running ? `, ${r.tests.running} running` : ""}` : "Tests: none yet";
-      const dep = r.deploy ? "Verified Preview deployment" : "No verified Preview deployment";
-      t.append(el("div", { class: "trk", role: "row" }, el("div", { class: "name", role: "rowheader" }, el("b", { text: r.title }), el("small", { text: sub }), el("small", {}, `${tests} · `, r.deploy ? el("a", { href: r.deploy, target: "_blank", rel: "noopener", text: dep }) : dep)), ...cells));
+      const deploy = previewLinkAllowed(r.deploy) ? r.deploy : null;
+      const dep = deploy ? "Verified Preview deployment" : "No verified Preview deployment";
+      t.append(el("div", { class: "trk", role: "row" }, el("div", { class: "name", role: "rowheader" }, el("b", { text: r.title }), el("small", { text: sub }), el("small", {}, `${tests} · `, deploy ? el("a", { href: deploy, target: "_blank", rel: "noopener", text: dep }) : dep)), ...cells));
     }
     $("#feed").replaceChildren(...(b.feed.length ? b.feed.map((f) => el("a", { href: f.url, target: "_blank", rel: "noopener" }, el("time", { text: ago(f.at) }), f.actor ? `${f.actor} · ${f.text}` : f.text)) : [el("div", { class: "idle", text: "Nothing yet." })]));
     const focus = b.rows.find((r) => r.kind === "founder") || b.rows.find((r) => r.kind === "founder_test" || r.kind === "preview_pending" || r.kind === "merged_unverified") || b.rows.find((r) => r.kind === "agent" || r.kind === "loop" || r.kind === "blocked");
     $("#focus").hidden = !focus;
-    if (focus) { $("#focusTitle").textContent = focus.title; const p = $("#focusStage"); p.className = `stagepill ${focus.kind}`; p.textContent = focus.kind === "founder" ? "Waiting for founder decision" : focus.kind === "founder_test" ? "Ready for founder test" : focus.kind === "preview_pending" ? "Founder-test PR exists; preview not verified" : focus.kind === "merged_unverified" ? "Merged; integration verification pending" : `${b.stages.find((s) => s.id === focus.stage)?.name || ""}: ${focus.who}`; }
-    setApp(b.app);
+    if (focus) { $("#focusTitle").textContent = focus.title; const p = $("#focusStage"); p.className = `stagepill ${focus.kind}`; p.textContent = focus.kind === "founder" ? "Waiting for founder decision" : focus.kind === "founder_test" ? (previewLinkAllowed(focus.deploy) ? "Ready for founder test" : "Founder preview verification pending") : focus.kind === "preview_pending" ? "Founder-test PR exists; preview not verified" : focus.kind === "merged_unverified" ? "Merged; integration verification pending" : `${b.stages.find((s) => s.id === focus.stage)?.name || ""}: ${focus.who}`; }
+    setApp(app);
   }
 
   // ---------- Feedback Workflow ----------
@@ -1020,7 +1044,10 @@
       if (r.ok) renderBoard(d);
       else if (board) renderBoard({ ...board, error: d.error || `HTTP ${r.status}` });
       else { const s = $("#boardStatus"); s.className = "statusline err"; s.textContent = `Agent status could not load (${d.error || r.status}). The rest of the Studio keeps working.`; }
-    } catch { if (board) renderBoard({ ...board, error: "Studio server not reachable" }); }
+    } catch {
+      if (pid !== product.id) return;
+      if (board) renderBoard({ ...board, error: "Studio server not reachable" });
+    }
   }
 
   // ---------- products ----------
@@ -1031,7 +1058,7 @@
     board = null; lastAppUrl = ""; $("#focus").hidden = true; $("#tracks").replaceChildren(); $("#running").replaceChildren(); $("#feed").replaceChildren(); $("#boardStatus").textContent = "Loading…";
     setApp(product.productionUrl ? { kind: "production", url: product.productionUrl } : { kind: "none" });
     renderPrototypes();
-    showTab(tab || (product.productionUrl ? "app" : "proto"));
+    showTab(tab || (cfg.stagingPreviews || product.productionUrl ? "app" : "proto"));
     pickEngine(engine);
     clearInterval(pollTimer); poll(); pollTimer = setInterval(poll, cfg.boardRefreshMs);
     $("#usage").replaceChildren(); $("#usageNote").textContent = ""; $("#usageErr").textContent = "";
@@ -1054,10 +1081,28 @@
     catch (err) { $("#fErr").textContent = err.message; } finally { $("#fAdd").disabled = false; }
   });
 
+  const founderLogout = $("#founderLogout");
+  founderLogout.onclick = async () => {
+    if (founderLogout.disabled) return;
+    founderLogout.disabled = true;
+    $("#founderSessionStatus").textContent = "";
+    try {
+      await api("/api/logout", { method: "POST" });
+      location.replace("/");
+    } catch {
+      $("#founderSessionStatus").textContent = "Could not sign out. Try again.";
+      founderLogout.disabled = false;
+    }
+  };
+
   // ---------- start ----------
   (async () => {
     cfg = await api("/api/config");
-    $("#where").textContent = `Private to you · ${cfg.platform.name}`;
+    $("#where").textContent = cfg.founderLogin
+      ? `Signed in as ${cfg.founderLogin}`
+      : `Private to you · ${cfg.platform.name}`;
+    $("#where").toggleAttribute("data-founder", Boolean(cfg.founderLogin));
+    founderLogout.hidden = !cfg.founderLogin;
     if (engine !== "other" && !cfg.terminals.some((t) => t.id === engine)) engine = "other";
     renderEngines();
     $("#providerPick").replaceChildren(...cfg.providers.map((p) => el("option", { value: p.id, text: p.name })));
