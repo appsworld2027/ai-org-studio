@@ -255,7 +255,7 @@
     return repository && products.find(entry => entry.id === task.productId && entry.repo.toLowerCase() === repository);
   }
 
-  function renderTask(task) {
+  function renderTask(task, observationAvailable) {
     const item = document.createElement("article");
     item.style.cssText = "padding:12px 0;border-bottom:1px solid #999";
 
@@ -272,7 +272,7 @@
         (task.status === "receipt-confirmed" ? "GitHub receipt only" :
           (!task.githubIssueNumber ? "Not sent to Maya" : "Discovery owner: Maya (execution verified separately)")),
       "Engine policy: " + (task.engine || task.enginePolicy || "free-only"),
-      task.executionVerified ? "Execution verified" : "Delivery not yet verified"
+      task.executionVerified && observationAvailable ? "Execution verified" : "Delivery not yet verified"
     ].join(" · ");
     item.append(name, details);
 
@@ -417,6 +417,12 @@
     renderProducts(data.products, data.executionEnabled, data.dispatchProductIds, data.executionReason);
 
     tasks.replaceChildren(tasksHeading);
+    if (data.observationAvailable === false) {
+      const observation = document.createElement("p");
+      observation.setAttribute("role", "status");
+      observation.textContent = "Live Maya status is unavailable. Your saved ideas are still available below.";
+      tasks.append(observation);
+    }
     const serverTasks = Array.isArray(data.tasks) ? data.tasks : [];
     const combined = new Map(serverTasks.map(task => [task.requestId, task]));
     const resolved = new Set();
@@ -449,7 +455,7 @@
         });
       }
     }
-    for (const task of combined.values()) renderTask(task);
+    for (const task of combined.values()) renderTask(task, data.observationAvailable !== false);
     return resolved;
   }
 

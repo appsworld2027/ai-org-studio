@@ -543,3 +543,19 @@ test("hosted conversations stay readable but cannot post decisions without signe
   }
   assert.deepEqual(store.get(task.requestId), before);
 });
+
+test("GET preserves saved drafts when canonical task observation fails", async (t) => {
+  const store = inbox(t);
+  const draft = store.submit({ ...input, product: product.name, repository: product.repo, draftOnly: true });
+  const res = response();
+  await handleFounderInbox(request("GET"), res, store, {
+    products: [product],
+    canDispatch: async () => ({ enabled: false }),
+    dispatch: async () => assert.fail("reading drafts must never dispatch"),
+    observeTasks: async () => { throw new Error("GitHub unavailable"); },
+  });
+  assert.equal(res.statusCode, 200);
+  assert.deepEqual(res.body.tasks, [draft]);
+  assert.equal(res.body.observationAvailable, false);
+  assert.equal(res.body.executionEnabled, false);
+});

@@ -1108,7 +1108,11 @@ try {
         }
         return route.fulfill({ json: {
           products: [{ id: "synthetic", name: "Synthetic product", repo: "example/synthetic" }],
-          tasks: [],
+          tasks: [{
+            requestId: "observation-outage-draft", productId: "synthetic", product: "Synthetic product",
+            repository: "example/synthetic", status: "draft", title: "Saved idea", description: "Synthetic draft"
+          }],
+          observationAvailable: false,
           executionEnabled: false,
           dispatchProductIds: [],
           executionReason: "Signed receipt recovery is unavailable."
@@ -1133,6 +1137,9 @@ try {
       assert(await save.isEnabled() && await product.isEnabled(), "registered product allows draft saving");
       assert(await start.isDisabled(), "retry does not lift the dispatch hold");
       assert(await inbox.getByText(/Signed receipt recovery is unavailable/).isVisible(), "dispatch blocker remains visible");
+      assert(await inbox.getByText(/live Maya status is unavailable/i).isVisible(), "separates the observation outage from draft availability");
+      await inbox.getByRole("button", { name: "Reuse draft" }).click();
+      assert(await inbox.getByLabel("Idea or problem").inputValue() === "Saved idea", "saved draft remains reusable");
       assert(loads === 2 && mutations === 0, "opening and retrying send only the two intended reads");
     } finally {
       releaseFirstLoad();
