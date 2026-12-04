@@ -138,7 +138,7 @@ export async function dispatchTask({
     "- Never send secrets, production credentials, customer personal data or child personal data to hosted model providers.",
     "- AI Org owns planning, orchestration, implementation, independent QA and repair.",
     "- Routine engineering, tests, retries, PR creation and preview deployment proceed autonomously under repository policy.",
-    " - Founder intervention is reserved for material strategy changes and risks requiring human-only authority; routine verified releases proceed autonomously.",
+    "- Founder intervention is reserved for material strategy changes and risks requiring human-only authority; routine verified releases proceed autonomously.",
     "- Completion requires test evidence and an independent review; do not claim success from generated code alone."
   ].join("\n");
 
