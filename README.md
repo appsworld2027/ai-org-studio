@@ -16,7 +16,7 @@ AI Org Studio is an **optional founder-facing control room** for the canonical A
 
 ## Product-agnostic boundary
 
-Any GitHub repository may be added for local inspection. Canonical AI Org dispatch is more restricted: the repository must be allowlisted, authorized and satisfy the canonical worker's privacy and provider-eligibility gates. The current Parent Plus public repository does not satisfy the private-repository dispatch gate. Do not weaken the gate to make dispatch available.
+Any GitHub repository may be added for local inspection. Maya intake can create a canonical AI Org issue in a registered public product repository; the issue is publicly visible. Product repositories still need to be registered in Studio. Creating that issue proves task intake only: Studio must show actual worker state and evidence separately. Provider identity, billing, terms, independent qualification and worker isolation remain launch debt and must be shown as unknown until verified; they must not block development intake.
 
 ## Legacy engine adapters
 
@@ -79,17 +79,17 @@ CI runs Node unit tests, shell syntax checks and Playwright browser journeys aga
 - Canonical AI Org policy controls unattended workers; local Studio preferences are advisory.
 - Exact-candidate receipts are required for QA, review, integration and founder preview.
 - Zero Unmerged Branch Policy applies: merge into the recorded immediate parent and verify the remote parent.
-- Broad security remediation remains tracked debt; immediate privacy, eligibility, access and release gates remain mandatory.
+- Security, privacy, provider and recovery controls deferred by the founder remain launch debt. The non-production Render test service can be opened only with `STUDIO_STAGING_OPEN_ACCESS=true` and its exact service identity and URL; this setting does not enable production access or claim authenticated-founder readiness.
 
 ## Hosted Studio testing on Render Free
 
 Approved GitHub accounts share the same permissions. Each can view the latest quality result and request the synthetic offline workflow once the dispatch credential is configured. The hosted service has no live model controls.
 
-1. Create a Render Blueprint from `main`. The [Blueprint](render.yaml) selects one Free web service.
-2. Register a GitHub OAuth app with the Studio URL as its homepage and `https://<render-host>/auth/github/callback` as its authorization callback. Set `STUDIO_GITHUB_CLIENT_ID` and `STUDIO_GITHUB_CLIENT_SECRET` on the Render service. Set `STUDIO_SESSION_SECRET` to a value generated with `openssl rand -hex 32`. The Render Blueprint starts Studio in full hosted mode. Configure OAuth and the founder allowlist before the first startup; missing settings stop startup rather than opening a demo fallback.
-3. Set `STUDIO_GITHUB_USER_IDS` to the comma-separated numeric IDs of approved GitHub accounts. Look up an ID with `gh api users/USERNAME --jq .id`. This allowlist is required; missing, malformed or duplicate IDs fail closed. Removing an ID revokes its access when the configuration takes effect.
+1. Use the existing non-production Render Free service `ai-org-studio-test`.
+2. To open the Studio interface for founder testing, set `STUDIO_STAGING_OPEN_ACCESS=true` on that service. The application checks the exact Render service name and URL before enabling this mode; it is ignored elsewhere. Staging content and actions are accessible to anyone who has the URL. Remove this variable to restore OAuth-protected Studio access.
+3. For OAuth-protected access instead, register a GitHub OAuth app with the Studio URL as its homepage and `https://<render-host>/auth/github/callback` as its callback. Set `STUDIO_GITHUB_CLIENT_ID`, `STUDIO_GITHUB_CLIENT_SECRET`, `STUDIO_SESSION_SECRET`, and the numeric founder IDs in `STUDIO_GITHUB_USER_IDS` on Render.
 4. Set `STUDIO_ACTIONS_TOKEN` to an `appsworld2027` fine-grained GitHub token scoped to `parent-plus-ai-org` with Actions read and write. Store these secrets only in Render. The hosted service checks these settings at startup and reports missing setting names in the deployment log.
-5. For hosted submission recovery, set `STUDIO_RECOVERY_SIGNING_KEY` to 32 random bytes encoded as unpadded base64url, and set `STUDIO_RECOVERY_ISSUER_ID` to the numeric GitHub account ID returned by `GET /user` for the `STUDIO_ACTIONS_TOKEN` identity. Set `STUDIO_RECOVERY_ENABLED=true` only after both values are verified. Without a valid signed recovery handler, hosted dispatch remains blocked.
-6. Share the Studio URL. Each approved founder selects **Sign in with GitHub**. The Free service may take about a minute to wake after inactivity.
+5. Signed receipt recovery is optional launch debt; it does not block Maya idea intake or canonical issue creation. Unknown recovery state remains visible and Studio never invents execution evidence.
+6. Open the service URL. The Free service may take about a minute to wake after inactivity.
 
 The Render launcher restricts the Real app panel to verified staging previews. Set `STUDIO_STAGING_PREVIEW_REPO` to the authorized, registered synthetic repository in `owner/name` form when a trusted preview access verifier is available. Studio keeps the panel pending until access protection is verified for the exact candidate. A successful deployment alone does not satisfy that requirement.

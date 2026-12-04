@@ -10,3 +10,5 @@ services:
     envVars:
       - key: NODE_VERSION
         value: 22.22.0
+      - key: STUDIO_STAGING_OPEN_ACCESS
+        value: true
