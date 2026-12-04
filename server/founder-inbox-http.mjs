@@ -85,8 +85,16 @@ export async function handleFounderInbox(req, res, inbox, options = {}) {
       ? registered.filter(product => includesProduct(gate.products, product.id, product.repo)).map(product => product.id)
       : [];
     const enabled = dispatchProductIds.length > 0;
+    const savedTasks = inbox.list();
+    let tasks = savedTasks;
+    let observationAvailable = typeof options.observeTasks === "function";
+    if (observationAvailable) {
+      try { tasks = await options.observeTasks(savedTasks); }
+      catch { observationAvailable = false; }
+    }
     return respond(200, {
-      tasks: options.observeTasks ? await options.observeTasks(inbox.list()) : inbox.list(),
+      tasks,
+      observationAvailable,
       products: registered,
       dispatchProductIds,
       receiptRecoveryEnabled: recoveryAvailable,
