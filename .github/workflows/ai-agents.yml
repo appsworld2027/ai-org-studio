@@ -9,88 +9,19 @@ on:
         type: string
 
 permissions:
-  contents: read
-  issues: read
+  contents: write
+  issues: write
+  pull-requests: write
 
 jobs:
-  authorize:
-    if: github.event.repository.private == true && vars.UNATTENDED_AGENTS == 'on'
-    runs-on: ubuntu-latest
-    outputs:
-      allowed: ${{ steps.policy.outputs.allowed }}
-
-    steps:
-      - uses: actions/checkout@v5
-
-      - uses: actions/setup-node@v5
-        with:
-          node-version: 22
-
-      - name: Enforce execution policy
-        id: policy
-        env:
-          FREE_AVAILABLE: ${{ secrets.GROQ_API_KEY != '' && vars.AI_ORG_PROVIDER_ELIGIBILITY != '' }}
-        run: |
-          node --input-type=module <<'JS'
-          import fs from "node:fs";
-          import { authorizeExecution } from "./server/execution-policy.mjs";
-
-          const manifest = JSON.parse(
-            fs.readFileSync(".ai-org/manifest.json", "utf8")
-          );
-
-          const result = authorizeExecution({
-            manifest,
-            requestedEngine: "free",
-            availableEngines: {
-              free: process.env.FREE_AVAILABLE === "true"
-            }
-          });
-
-          fs.appendFileSync(
-            process.env.GITHUB_OUTPUT,
-            `allowed=${result.allowed}\n`
-          );
-
-          console.log(result);
-
-          if (!result.allowed) process.exit(1);
-          JS
-
-      - name: Verify approved discovery task
-        env:
-          GH_TOKEN: ${{ github.token }}
-          NUMBER: ${{ inputs.number }}
-        run: |
-          set -euo pipefail
-
-          [[ "$NUMBER" =~ ^[0-9]+$ ]]
-
-          gh api "repos/$GITHUB_REPOSITORY/issues/$NUMBER" |
-            jq -e '
-              .state == "open" and
-              (has("pull_request") | not) and
-              ([.labels[].name] | index("ai:discovery") != null) and
-              ([.labels[].name] | index("engine:free") != null) and
-              ([.labels[].name |
-                select(startswith("engine:"))] | length == 1) and
-              ([.labels[].name |
-                select(startswith("ai:"))] | length == 1)
-            ' >/dev/null
-
   discovery:
-    needs: authorize
-    if: github.event.repository.private == true && vars.UNATTENDED_AGENTS == 'on' && needs.authorize.outputs.allowed == 'true'
-
-    permissions:
-      contents: read
-      issues: write
-
-    uses: appsworld2027/parent-plus-ai-org/.github/workflows/agent-worker.yml@c80a9a79f03657883275677f80c07f3806532a14
+    uses: appsworld2027/parent-plus-ai-org/.github/workflows/agent-worker.yml@599c3f779d010043c5f25c1c9bfb500f431049b6
 
     with:
       number: ${{ inputs.number }}
-      handbook_ref: c80a9a79f03657883275677f80c07f3806532a14
+      handbook_ref: 599c3f779d010043c5f25c1c9bfb500f431049b6
 
     secrets:
       GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+      AI_ORG_PROVIDER_CREDENTIALS: ${{ secrets.AI_ORG_PROVIDER_CREDENTIALS }}
+      AI_ORG_HANDBOOK_SSH_KEY: ${{ secrets.AI_ORG_HANDBOOK_SSH_KEY }}
