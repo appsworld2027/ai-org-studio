@@ -419,3 +419,51 @@ export async function feedbackUsage() {
     agents: []
   };
 }
+
+export async function submitFeedbackCorrection({
+  product,
+  deliveryId,
+  message,
+  requestId,
+  canDispatch,
+  requireReceiptRecovery,
+  receiptRecoveryAvailable,
+  studioManifest,
+  productManifest,
+  github,
+  repoName = "appsworld2027/demo-private"
+} = {}) {
+  if (typeof canDispatch === "function") {
+    const gate = await canDispatch();
+    if (gate && gate.enabled === false) {
+      return { status: 423, data: { executionVerified: false, reason: gate.reason } };
+    }
+  }
+
+  const targetRepo = product?.repo || repoName;
+  const title = `[Correction] ${message || "Feedback correction"}`;
+  const body = `Correction feedback:
+
+${message || ""}
+
+<!-- ai-org:feedback-of #${deliveryId} -->
+<!-- studio-request:${requestId} -->`;
+
+  const task = await github.ensureTask({
+    repository: targetRepo,
+    title,
+    body,
+    labels: ["ai:fix", "engine:free"],
+  });
+
+  return {
+    status: 201,
+    data: {
+      task: {
+        taskNumber: task.number,
+        taskUrl: task.url,
+      },
+      executionVerified: false,
+    },
+  };
+}
