@@ -74,6 +74,8 @@ const garage = makeGarage({ dir: expand(process.env.STUDIO_GARAGE || "~/studio-g
 const connectors = makeConnectors({ dir: store.dir, root: resolve(dirname(fileURLToPath(import.meta.url)), ".."), log: (...a) => console.log(new Date().toISOString().slice(11, 19), ...a) });
 const settings = (() => { try { return JSON.parse(readFileSync(process.env.STUDIO_CONFIG || join(ROOT, "studio.config.json"), "utf8")); } catch { return {}; } })();
 const hosted = process.env.STUDIO_HOSTED_FULL === "true";
+const stagingPreviews = process.env.STUDIO_STAGING_PREVIEWS === "true";
+const syntheticPreviewRepo = process.env.STUDIO_STAGING_PREVIEW_REPO?.trim().toLowerCase();
 const hostedEnv = { ...process.env };
 const hostedCompanion = hosted ? makeHostedTest({ env: hostedEnv }) : null;
 const hostedSignIn = hosted ? makeHostedSignIn({
@@ -241,7 +243,14 @@ async function loadBoard(p) {
   const b = buildBoard({ backlog, issues, mergedPulls, mergedChecks, expectedBase: p.baseBranch || null, runs: wr, previews, protectedPreviews, jobs, checks });
   b.roster = rosterFrom({ rows: b.rows, working: b.working, comments: comments || [] });
   b.workflowEvidence = workflowEvidenceFrom(wr, jobDetails);
-  return { ...b, aiOrg: issues.some((i) => i.labels.some((l) => String(l.name).startsWith("ai:"))) || mergedPulls.length > 0 || backlog.length > 0, feed: feedFrom(comments), app: appTarget({ productionUrl: p.productionUrl, demo: b.demo, previewPending: b.previewProtectionPending }), updatedAt: new Date().toISOString() };
+  const app = appTarget({
+    productionUrl: p.productionUrl,
+    demo: b.demo,
+    previewPending: b.previewProtectionPending,
+    stagingPreviews,
+    syntheticPreviewProduct: Boolean(syntheticPreviewRepo && p.repo.toLowerCase() === syntheticPreviewRepo)
+  });
+  return { ...b, aiOrg: issues.some((i) => i.labels.some((l) => String(l.name).startsWith("ai:"))) || mergedPulls.length > 0 || backlog.length > 0, feed: feedFrom(comments), app, updatedAt: new Date().toISOString() };
 }
 async function board(p) {
   const c = boards.get(p.id) || { at: 0, data: null, error: null, pending: null }; boards.set(p.id, c);
@@ -692,7 +701,7 @@ if (req.method === "GET") {
     }
 
     if (path === "/api/config") return json(res, 200, {
-      platform: platform(), workspace: WORKSPACE,
+      platform: platform(), workspace: WORKSPACE, stagingPreviews,
       products: products().map((p) => ({ id: p.id, name: p.name, repo: p.repo, productionUrl: p.productionUrl, baseBranch: p.baseBranch || "", prototypes: (p.prototypes || []).map((f) => f.split("/").pop()), ready: existsSync(p.dir) })),
       terminals: Object.entries(TERMINAL).map(([id, e]) => ({ id, name: e.name })),
       providers: publicProviders(store.keys.all()).filter((x) => x.id === "custom" || providerAllowed(x.id, process.env, x.base)), boardRefreshMs: Number(process.env.STUDIO_POLL_MS || 30000),

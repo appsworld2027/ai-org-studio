@@ -251,7 +251,20 @@ export function feedFrom(comments = [], limit = 8) {
 }
 
 // Picks what the "Real app" tab should show.
-export function appTarget({ productionUrl = "", demo = null, previewPending = false }) {
+export function appTarget({ productionUrl = "", demo = null, previewPending = false, stagingPreviews = false, syntheticPreviewProduct = false }) {
+  if (stagingPreviews) {
+    let allowed = false;
+    if (syntheticPreviewProduct && demo?.url) {
+      try {
+        const preview = new URL(demo.url);
+        const liveOrigin = productionUrl ? new URL(productionUrl).origin : null;
+        allowed = preview.protocol === "https:" && preview.origin !== liveOrigin;
+      } catch {
+        // Invalid URL evidence cannot authorize a staging preview.
+      }
+    }
+    if (!allowed) return { kind: "staging_preview_pending", url: "", label: "Verified staging preview pending" };
+  }
   if (demo?.url) return { kind: "preview", url: demo.url, label: `Preview: ${demo.feature}` };
   if (previewPending) return { kind: "preview_pending", url: "", label: "Founder preview access verification pending" };
   if (productionUrl) return { kind: "production", url: productionUrl, label: "Production" };
