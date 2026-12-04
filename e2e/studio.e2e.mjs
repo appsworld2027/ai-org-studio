@@ -478,6 +478,63 @@ try {
     assert(await page.isVisible("#btnAppLink2"), "founder can still choose a different app link explicitly");
     await page.unroute(boardPath);
   });
+  await check("ST-52", "staging keeps live aliases out of startup, switching, refresh and polling", async () => {
+    const context = await browser.newContext();
+    const founder = await context.newPage();
+    const live = "https://live.example.test/";
+    const allowed = "https://preview.example.test/";
+    let liveRequests = 0;
+    let mode = "production";
+    const config = "**/api/config";
+    const boardRoute = "**/api/products/*/board";
+    try {
+      await context.route(live, route => { liveRequests++; return route.abort(); });
+      await context.route(allowed, route => route.fulfill({ body: "Synthetic preview fixture" }));
+      await context.route(config, async route => {
+        const response = await route.fetch();
+        const data = await response.json();
+        const product = { ...data.products[0], productionUrl: live };
+        data.products = [product, { ...product, id: "synthetic", name: "Synthetic fixture" }];
+        data.stagingPreviews = true;
+        await route.fulfill({ response, json: data });
+      });
+      await context.route(boardRoute, async route => {
+        const response = await route.fetch({ url: base + "/api/products/parent-plus/board" });
+        const data = await response.json();
+        const synthetic = route.request().url().endsWith("/synthetic/board");
+        data.app = synthetic && mode !== "production"
+          ? { kind: "preview", url: allowed, label: "Verified fixture" }
+          : { kind: "production", url: live };
+        if (mode === "stale") data.stale = true;
+        await route.fulfill({ response, json: data });
+      });
+      await founder.goto(base + "/?k=" + TOKEN);
+      await founder.locator("#tab-app").click();
+      const pending = founder.getByText("Verified staging preview pending");
+      await pending.waitFor();
+      const popout = founder.locator("#openTab");
+      const frame = founder.locator("#appFrame");
+      assert(await popout.isHidden() && !(await popout.getAttribute("href")), "pending preview has no pop-out destination");
+      assert(!(await frame.getAttribute("src")), "initial live alias is never framed");
+      await founder.reload();
+      await pending.waitFor();
+      mode = "verified";
+      await founder.selectOption("#productPick", "synthetic");
+      await founder.frameLocator("#appFrame").getByText("Synthetic preview fixture").waitFor();
+      assert(await popout.getAttribute("href") === allowed, "only the verified fixture gets a pop-out destination");
+      mode = "stale";
+      await pending.waitFor({ timeout: 5000 });
+      assert(await popout.isHidden() && !(await popout.getAttribute("href")), "polling revokes the destination when verification disappears");
+      mode = "production";
+      await founder.selectOption("#productPick", "parent-plus");
+      await pending.waitFor();
+      assert(!(await frame.getAttribute("src")) && liveRequests === 0, "no live alias requested during startup, refresh, switch or polling");
+    } finally {
+      await context.unrouteAll({ behavior: "wait" });
+      await context.close();
+    }
+  });
+
   await check("ST-22", "Claude Code: model and thinking picker above the screen restarts it with the choice", async () => {
     await openTerm("claude"); await page.waitForSelector("#tModel option[value=opus]", { state: "attached" });
     await page.selectOption("#tModel", "opus"); await page.selectOption("#tEffort", "high"); await page.click("#tApply");

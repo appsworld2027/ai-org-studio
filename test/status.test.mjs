@@ -269,3 +269,14 @@ test("buildBoard: tests and deployment per feature", () => {
   assert.deepEqual([row.tests.passed, row.tests.total, row.tests.failed], [1, 2, 1]);
   assert.equal(row.deploy, "https://pp.vercel.app");
 });
+
+test("staging app target only serves protected previews for the configured synthetic repository", () => {
+  const productionUrl = "https://live.example.com/";
+  const demo = { url: "https://preview.example.com/", feature: "Synthetic fixture" };
+  const settings = { stagingPreviews: true, productionUrl };
+  assert.equal(appTarget(settings).kind, "staging_preview_pending");
+  assert.equal(appTarget({ ...settings, demo }).kind, "staging_preview_pending");
+  assert.equal(appTarget({ ...settings, syntheticPreviewProduct: true }).kind, "staging_preview_pending");
+  assert.equal(appTarget({ ...settings, syntheticPreviewProduct: true, demo }).url, demo.url);
+  assert.equal(appTarget({ ...settings, syntheticPreviewProduct: true, demo: { ...demo, url: productionUrl } }).url, "");
+});

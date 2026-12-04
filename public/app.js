@@ -492,7 +492,7 @@
   const TABS = ["app", "proto", "feedback", "agents", "changes", "garage"];
   // Pop out: the app in its own Chrome window (a named window, reused), so F12 DevTools shows only the app.
   $("#openTab").addEventListener("click", (e) => { if (!["app", "proto"].includes(tab)) return; e.preventDefault(); window.open($("#openTab").href, "studio-app", "popup,width=430,height=900"); });
-  $("#btnReload").onclick = () => { const f = tab === "proto" ? $("#protoFrame") : $("#appFrame"); const s = f.getAttribute("src"); if (s) { f.src = "about:blank"; setTimeout(() => (f.src = s), 50); } };
+  $("#btnReload").onclick = () => { const f = tab === "proto" ? $("#protoFrame") : $("#appFrame"); const s = f.getAttribute("src"); if (s) f.src = s; };
   // ---------- Garage ----------
   async function loadGarage() {
     const d = await api(`/api/products/${product.id}/garage`).catch(() => ({ ready: false, files: [] }));
@@ -580,9 +580,11 @@
     if (p === "garage") loadGarage();
     if (p === "feedback") loadFeedback();
     const href = p === "app" ? lastAppUrl : p === "proto" ? $("#protoFrame").getAttribute("src") : ["changes", "garage", "feedback"].includes(p) ? "" : `https://github.com/${product.repo}/issues?q=is%3Aopen+label%3Aai%3A*`;
-    $("#openTab").hidden = !href; if (href) $("#openTab").href = href;
+    $("#openTab").hidden = !href;
+    if (href) $("#openTab").href = href;
+    else $("#openTab").removeAttribute("href");
     $("#openTab").textContent = p === "agents" ? "Open on GitHub" : "Pop out";
-    $("#btnAppLink").hidden = p !== "app";
+    $("#btnAppLink").hidden = p !== "app" || cfg.stagingPreviews === true;
     $("#btnReload").hidden = $("#btnFlag").hidden = !["app", "proto"].includes(p);
   }
   document.querySelectorAll(".rtab").forEach((b) => b.addEventListener("click", () => showTab(b.dataset.pane)));
@@ -592,6 +594,22 @@
   });
   function setApp(app) {
     const banner = $("#appBanner");
+    if (cfg.stagingPreviews && app?.kind !== "preview") {
+      $("#appFrame").hidden = true;
+      $("#appFrame").removeAttribute("src");
+      $("#appEmpty").hidden = false;
+      $("#appEmptyTitle").textContent = "Verified staging preview pending";
+      $("#appEmptyMessage").textContent = "A registered synthetic product needs an access-verified preview for its exact candidate.";
+      $("#btnAppLink2").hidden = true;
+      banner.hidden = true;
+      lastAppUrl = "";
+      if (tab === "app") {
+        $("#openTab").hidden = true;
+        $("#openTab").removeAttribute("href");
+      }
+      return;
+    }
+    $("#btnAppLink2").hidden = false;
     if (!app || app.kind === "none") { $("#appFrame").hidden = true; $("#appFrame").removeAttribute("src"); $("#appEmpty").hidden = false; $("#appEmptyTitle").textContent = "No app link yet"; $("#appEmptyMessage").textContent = "When the product is on Vercel (or any https address), add its link and it appears here. Until then, use the Prototype tab."; $("#btnAppLink2").textContent = "Add the app link"; banner.hidden = true; lastAppUrl = ""; if (tab === "app") $("#openTab").hidden = true; return; }
     if (app.kind === "preview_pending") {
       $("#appFrame").hidden = true; $("#appFrame").removeAttribute("src"); $("#appEmpty").hidden = false;
@@ -716,7 +734,7 @@
     const focus = b.rows.find((r) => r.kind === "founder") || b.rows.find((r) => r.kind === "founder_test" || r.kind === "preview_pending" || r.kind === "merged_unverified") || b.rows.find((r) => r.kind === "agent" || r.kind === "loop" || r.kind === "blocked");
     $("#focus").hidden = !focus;
     if (focus) { $("#focusTitle").textContent = focus.title; const p = $("#focusStage"); p.className = `stagepill ${focus.kind}`; p.textContent = focus.kind === "founder" ? "Waiting for founder decision" : focus.kind === "founder_test" ? "Ready for founder test" : focus.kind === "preview_pending" ? "Founder-test PR exists; preview not verified" : focus.kind === "merged_unverified" ? "Merged; integration verification pending" : `${b.stages.find((s) => s.id === focus.stage)?.name || ""}: ${focus.who}`; }
-    setApp(b.app);
+    setApp(cfg.stagingPreviews && (b.stale || b.error) ? null : b.app);
   }
 
   // ---------- Feedback Workflow ----------
@@ -1020,7 +1038,10 @@
       if (r.ok) renderBoard(d);
       else if (board) renderBoard({ ...board, error: d.error || `HTTP ${r.status}` });
       else { const s = $("#boardStatus"); s.className = "statusline err"; s.textContent = `Agent status could not load (${d.error || r.status}). The rest of the Studio keeps working.`; }
-    } catch { if (board) renderBoard({ ...board, error: "Studio server not reachable" }); }
+    } catch {
+      if (pid !== product.id) return;
+      if (board) renderBoard({ ...board, error: "Studio server not reachable" });
+    }
   }
 
   // ---------- products ----------
@@ -1031,7 +1052,7 @@
     board = null; lastAppUrl = ""; $("#focus").hidden = true; $("#tracks").replaceChildren(); $("#running").replaceChildren(); $("#feed").replaceChildren(); $("#boardStatus").textContent = "Loading…";
     setApp(product.productionUrl ? { kind: "production", url: product.productionUrl } : { kind: "none" });
     renderPrototypes();
-    showTab(tab || (product.productionUrl ? "app" : "proto"));
+    showTab(tab || (cfg.stagingPreviews || product.productionUrl ? "app" : "proto"));
     pickEngine(engine);
     clearInterval(pollTimer); poll(); pollTimer = setInterval(poll, cfg.boardRefreshMs);
     $("#usage").replaceChildren(); $("#usageNote").textContent = ""; $("#usageErr").textContent = "";
