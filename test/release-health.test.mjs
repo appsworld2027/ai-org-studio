@@ -66,3 +66,16 @@ test("Studio branch-policy.yml calls AI Org shared reusable workflow", () => {
   assert.match(wf, /appsworld2027\/parent-plus-ai-org\/\.github\/workflows\/reusable-branch-policy\.yml@main/);
   assert.doesNotMatch(wf, /max_branches_per_tool/);
 });
+
+test("Studio allows autonomous verified merge and production release without removing data protections", () => {
+  const manifest = JSON.parse(readFileSync(new URL("../.ai-org/manifest.json", import.meta.url), "utf8"));
+  assert.equal(manifest.governance.autoMerge, true);
+  assert.equal(manifest.executionPolicy.allowProductionDeployment, true);
+  assert.doesNotInclude(manifest.protectedActions, "production");
+  assert.match(manifest.governance.approvalRule, /No routine task-level or per-release founder approvals/);
+  assert.equal(manifest.executionPolicy.requirePrivateRepositoriesForConfidentialCode, true);
+  assert.equal(manifest.publicCodeDataPolicy.prohibitSecrets, true);
+  assert.equal(manifest.publicCodeDataPolicy.prohibitProductionCredentials, true);
+  assert.equal(manifest.publicCodeDataPolicy.prohibitCustomerPersonalData, true);
+  assert.equal(manifest.publicCodeDataPolicy.prohibitChildPersonalData, true);
+});
