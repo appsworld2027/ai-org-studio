@@ -530,6 +530,7 @@ try {
       await pending.waitFor();
       assert(!(await frame.getAttribute("src")) && liveRequests === 0, "no live alias requested during startup, refresh, switch or polling");
     } finally {
+      await context.unrouteAll({ behavior: "wait" });
       await context.close();
     }
   });
