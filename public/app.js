@@ -938,8 +938,11 @@
       header.append(renderStateBadge(detail.state));
       content.append(header);
 
-      // Feedback actions stay unavailable until the canonical correction-task path is implemented and verified.
-      if (type !== "fix" && detail.feedbackActionsEnabled !== true) {
+      if (type !== "fix" && detail.feedbackActionsEnabled) {
+        const correction = el("button", { type: "button", text: "Request correction" });
+        correction.onclick = () => promptFeedback(detail.id, "changes");
+        content.append(correction);
+      } else if (type !== "fix") {
         content.append(el("div", { class: "idle", text: detail.feedbackActionReason || "Feedback submission is paused until canonical AI Org correction dispatch is verified." }));
       }
 
