@@ -62,7 +62,7 @@ export function makeHostedTest({ env = process.env, request = fetch } = {}) {
     try {
       const url = new URL(req.url, "http://localhost");
       const path = url.pathname;
-      const commitSha = resolveReleaseCommit();
+      const commitSha = resolveReleaseCommit(env);
   if (req.method === "GET" && path === "/healthz") return send(200, { ok: true, commitSha }, { "x-studio-commit": commitSha });
       if (req.method === "GET" && Object.hasOwn(assets, path)) {
         const [file, type] = assets[path];
@@ -89,7 +89,7 @@ export function makeHostedTest({ env = process.env, request = fetch } = {}) {
         return send(200, readFileSync(new URL(file, import.meta.url), "utf8"), { "Content-Type": type });
       }
       if (req.method === "GET" && path === "/api/quality") {
-        return send(200, { ...(await quality.status()), login: user.login, canRun: !!token, canSubmitFeature: !!token && founderIds.has(user.id), commitSha: resolveReleaseCommit() });
+        return send(200, { ...(await quality.status()), login: user.login, canRun: !!token, canSubmitFeature: !!token && founderIds.has(user.id), commitSha: resolveReleaseCommit(env) });
       }
       if (req.method === "POST" && path === "/api/quality") {
         if (!token) return send(503, { error: "Offline workflow dispatch is awaiting setup." });
