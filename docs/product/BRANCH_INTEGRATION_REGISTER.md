@@ -2,7 +2,14 @@
 
 Updated: 4 December 2026 (UTC)
 
-## Current receiving parent
+## Studio audit integration
+
+| Working branch | Parent | Starting SHA | Integration evidence |
+|---|---|---|---|
+| `gemini/studio-audit-remediation` | `main` | `ab323bd077691c9c39343ca66e0713eacdaec220` | [PR #93](https://github.com/appsworld2027/ai-org-studio/pull/93) was synced with `444985979dabfec068ef37d0231276f2690558a7` without conflicts. Review found a correction-task request rejected by the real adapter. The revised path tests the adapter contract, retries and the Studio HTTP endpoint. GitHub checks the exact PR head. |
+| `chatgpt-enable-autonomous-verified-release` | `main` | See [PR #96](https://github.com/appsworld2027/ai-org-studio/pull/96) | Merge `63d2aaf3d92bfc7fdc93bcff544ffb4cef7b2417` matched the branch tip's tree. After checks passed, GitHub renamed the branch to `Delete/chatgpt-enable-autonomous-verified-release` at `b74f1cd9486dd32d2e09f8363f1b30073b85fdee`. [GitLab mirror](https://github.com/appsworld2027/ai-org-studio/actions/runs/47386367731) passed. |
+
+## Previous reconciliation snapshot
 
 - Repository: `appsworld2027/ai-org-studio`
 - Default / receiving parent: `main`

@@ -1148,6 +1148,37 @@ try {
     }
   });
 
+  await check("Feedback correction", "HTTP rejects a public target and records a single correction for a verified private delivery", async () => {
+    const headers = { Origin: base, Cookie: `studio_key=${TOKEN}`, "Content-Type": "application/json" };
+    const endpoint = `${base}/api/products/parent-plus/feedback/submit`;
+    const issueFile = join(home, "fake-dispatched-issues.json");
+    const existing = existsSync(issueFile) ? JSON.parse(readFileSync(issueFile, "utf8")) : [];
+    const deliveryId = 420;
+    const delivery = { number: deliveryId, state: "open", title: "Delivery [feedback-fixture]", labels: [{ name: "ai:delivery" }] };
+    writeFileSync(issueFile, JSON.stringify([...existing, delivery]));
+    const submit = () => fetch(endpoint, {
+      method: "POST", headers,
+      body: JSON.stringify({ type: "changes", deliveryId, text: "Correct the synthetic reminder." }),
+    });
+    const blocked = await submit();
+    assert(blocked.status === 423, `public repository status was ${blocked.status}`);
+    writeFileSync(join(home, "fake-private-product"), "");
+    try {
+      const first = await submit();
+      const second = await submit();
+      const a = await first.json();
+      const b = await second.json();
+      assert(first.status === 201 && second.status === 201 && a.task?.taskNumber === b.task?.taskNumber,
+        `expected one recovered task, received ${first.status} and ${second.status}`);
+      assert(a.executionVerified === false, "issue creation does not verify worker execution");
+      const issues = JSON.parse(readFileSync(issueFile, "utf8"));
+      assert(issues.length === existing.length + 2, "only one correction issue was created");
+    } finally {
+      rmSync(join(home, "fake-private-product"));
+      writeFileSync(issueFile, JSON.stringify(existing));
+    }
+  });
+
   await check("ST-14", "keyboard: tabs reachable with arrow keys, visible focus", async () => {
     await page.focus("#tab-garage"); await page.keyboard.press("ArrowRight");
     assert((await page.getAttribute("#tab-app", "aria-selected")) === "true", "arrow moves to next tab");

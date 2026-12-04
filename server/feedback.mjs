@@ -1,6 +1,7 @@
 // Feedback & Correction Workflow — Studio ↔ AI Org integration
 // Pure logic + GitHub API calls for the founder review inbox and correction tracking
 
+import { createHash } from "node:crypto";
 import { ghJson } from "./utils.mjs";
 
 export const FEEDBACK_STATES = {
@@ -233,7 +234,7 @@ export async function feedbackDeliveries(p) {
   return { deliveries: allDeliveries.sort((a, b) => new Date(b.updatedAt) - new Date(a.updatedAt)) };
 }
 
-export async function feedbackDeliveryDetail(p, number) {
+export async function feedbackDeliveryDetail(p, number, canCorrect = async () => false) {
   const R = `repos/${p.repo}`;
   const [issue, comments] = await Promise.all([
     ghJson(`${R}/issues/${number}`),
@@ -252,6 +253,7 @@ export async function feedbackDeliveryDetail(p, number) {
   const qa = getQASummary(comments, number);
   const review = getReviewVerdict(comments, number);
 
+  const feedbackActionsEnabled = eligibleCorrectionDelivery(issue, number) && await canCorrect();
   const feedbackComments = comments.filter(c => parseFounderCommand(c.body));
   const fixComments = comments.filter(c => c.body.includes("ai-org:fix") || c.body.includes("ai:fix"));
 
@@ -267,8 +269,8 @@ export async function feedbackDeliveryDetail(p, number) {
     labels,
     previewUrl,
     pullRequestUrl: pr?.html_url || (issue.pull_request ? issue.html_url : null),
-    feedbackActionsEnabled: false,
-    feedbackActionReason: "Feedback submission is paused until Studio can create and observe a canonical AI Org correction task. No worker dispatch is verified.",
+    feedbackActionsEnabled,
+    feedbackActionReason: "Corrections require an open delivery in an approved private repository and founder access.",
     qa,
     review,
     feedbackHistory: feedbackComments.map(c => ({
@@ -418,4 +420,54 @@ export async function feedbackUsage() {
     note: "Per-agent feedback-workflow usage is not separately verified or attributed. No zero-cost or zero-token values are fabricated; use the Agent and model consumption panel for available aggregate records.",
     agents: []
   };
+}
+
+function eligibleCorrectionDelivery(issue, deliveryId) {
+  return issue?.number === deliveryId && issue.state === "open" &&
+    Array.isArray(issue.labels) && issue.labels.some(label => label?.name === (issue.pull_request ? "ai:founder-test" : "ai:delivery")) &&
+    typeof issue.title === "string" && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slugOf(issue.title) || "");
+}
+
+export async function submitFeedbackCorrection({
+  product, deliveryId, message, canDispatch, getDelivery, github
+} = {}) {
+  const respond = (status, data) => ({ status, data: { ...data, executionVerified: false } });
+  const text = typeof message === "string" ? message.trim().replace(/\r\n?/g, "\n") : "";
+  if (!Number.isSafeInteger(deliveryId) || deliveryId < 1 || !text || text.length > 10000) {
+    return respond(400, { error: "Provide a delivery number and 1–10,000 characters of correction notes." });
+  }
+  if (await canDispatch?.() !== true) {
+    return respond(423, { error: "Corrections require an approved private product repository." });
+  }
+  const delivery = await getDelivery(deliveryId);
+  if (!eligibleCorrectionDelivery(delivery, deliveryId)) {
+    return respond(409, { error: "The requested delivery is unavailable for correction." });
+  }
+
+  const repository = product.repo;
+  const requestId = "feedback-" + createHash("sha256")
+    .update(JSON.stringify([repository.toLowerCase(), deliveryId, text])).digest("hex");
+  const slug = slugOf(delivery.title);
+  const title = `Correction for #${deliveryId} [${slug}]`;
+  const quotedFeedback = text.split("\n").map(line => "> " + line).join("\n");
+  const task = await github.ensureTask({
+    repository,
+    requestId,
+    title: title.length <= 200 ? title : `Correction for #${deliveryId}`,
+    body: [
+      `<!-- studio-request:${requestId} -->`,
+      `Feature slug: ${slug}`,
+      `<!-- ai-org:feedback-of #${deliveryId} -->`,
+      "",
+      "## Founder correction",
+      quotedFeedback,
+    ].join("\n"),
+    labels: ["ai:fix", "engine:free"],
+  });
+
+  return respond(201, {
+    ok: true,
+    message: "Correction task recorded. Worker execution is awaiting evidence.",
+    task: { taskNumber: task.number, taskUrl: task.url },
+  });
 }

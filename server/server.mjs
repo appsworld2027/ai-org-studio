@@ -16,7 +16,7 @@ import { makeLedger, summarize } from "./usage.mjs";
 import { makeWorkerUsage } from "./worker-usage.mjs";
 import { makeFounderQuality } from "./founder-quality.mjs";
 import { makeQualificationReader } from "./role-qualification.mjs";
-import { feedbackInbox, feedbackDeliveries, feedbackDeliveryDetail, feedbackFixes, feedbackFixDetail, feedbackConflicts, feedbackUsage, findPreviewUrl } from "./feedback.mjs";
+import { feedbackInbox, feedbackDeliveries, feedbackDeliveryDetail, feedbackFixes, feedbackFixDetail, feedbackConflicts, feedbackUsage, findPreviewUrl, submitFeedbackCorrection } from "./feedback.mjs";
 import { makeStore, expand, repoOf, validUrl, validBranchName, HOME } from "./store.mjs";
 import { PROVIDERS, publicProviders, sortModels } from "./providers.mjs";
 import { providerAllowed, modelAllowed, validProvider, validModel, planEnv, scrubPaidEnv, BLOCKED } from "./billing.mjs";
@@ -43,7 +43,8 @@ import { ENGINE_MODELS, plan as teamPlanFor, parseAgent, canonicalWorkerModelAva
 import { evaluateWorkerPolicy } from "./execution-policy.mjs";
 import { STUDIO_CAPABILITY_PACKS } from "./execution-broker.mjs";
 import { readWorkerPolicy, workerPolicyNote } from "./worker-policy.mjs";
-import { makeHostedTest } from "./hosted-test.mjs";
+import { resolveReleaseCommit } from "./release-commit.mjs";
+import { configuredFounderIds, makeHostedTest } from "./hosted-test.mjs";
 import { makeHostedSignIn, stagingOpenAccessEnabled } from "./hosted-signin.mjs";
 import { legacyEnginesEnabled } from "./legacy-engine-policy.mjs";
 import { evaluateQualityEvidence } from "./quality-evidence.mjs";
@@ -79,6 +80,8 @@ const stagingOpenAccess = hosted && stagingOpenAccessEnabled(process.env);
 const stagingPreviews = process.env.STUDIO_STAGING_PREVIEWS === "true";
 const syntheticPreviewRepo = process.env.STUDIO_STAGING_PREVIEW_REPO?.trim().toLowerCase();
 const hostedEnv = { ...process.env };
+const hostedFounderIds = configuredFounderIds(hostedEnv);
+const releaseCommit = resolveReleaseCommit(hostedEnv);
 const hostedCompanion = hosted ? makeHostedTest({ env: hostedEnv }) : null;
 const hostedSignIn = hosted && !stagingOpenAccess ? makeHostedSignIn({
   env: hostedEnv,
@@ -166,6 +169,30 @@ const readBody = (req, limit = 1 << 20) => new Promise((ok, fail) => { let d = "
 const run = (cmd, args, opts = {}) => new Promise((ok, fail) => execFile(cmd, args, { timeout: 120000, maxBuffer: 32 << 20, ...opts }, (e, out, err) => e ? fail(new Error((err || e.message).toString().trim().split("\n").slice(-1)[0])) : ok(out)));
 const gh = (args, timeout = 20000) => run(GH, args, { timeout });
 const ghJson = async (path) => JSON.parse(await gh(["api", path]) || "null");
+function correctionDispatch(req, product) {
+  const founder = !hosted || hostedFounderIds.has(hostedSignIn?.user(req)?.id);
+  const studioManifest = readDispatchManifest(ROOT);
+  const allowedRepositories = studioManifest?.allowedProductRepositories || [];
+  const github = createGithubTaskAdapter({
+    allowedRepositories,
+    claimDir: join(store.dir, "dispatch-claims"),
+    run: async (args) => JSON.parse(await gh(args)),
+  });
+  const canDispatch = async () => {
+    if (!founder || studioManifest?.executionPolicy?.enabled !== true) return false;
+    const productManifest = readDispatchManifest(product.dir);
+    if (productManifest?.executionPolicy?.enabled !== true) return false;
+    const scope = await verifyProductRepositoryScope({ github, studioManifest, repository: product.repo });
+    return scope.allowed && scope.visibility === "private";
+  };
+  return { founder, github, canDispatch };
+}
+
+function readDispatchManifest(directory) {
+  try { return JSON.parse(readFileSync(join(directory, ".ai-org", "manifest.json"), "utf8")); }
+  catch { return null; }
+}
+
 const receiptRecovery = (() => {
   // Remains off unless this hosted service explicitly supplies a dedicated
   // secret and the approved GitHub account ID used for issue creation.
@@ -512,7 +539,9 @@ function startClaudeLogin() {
 const server = http.createServer(async (req, res) => {
   try {
     const url = new URL(req.url, "http://x"), path = url.pathname;
-    if (path === "/healthz") return send(res, 200, "ok");
+    if (path === "/healthz") {
+      return send(res, 200, "ok", "text/plain; charset=utf-8", releaseCommit ? { "x-studio-commit": releaseCommit } : {});
+    }
     if (hosted) {
       if (path === "/web-test" || path === "/hosted-test.css" || path === "/hosted-test.js" ||
           path === "/api/quality" || path === "/api/logout" || path === "/api/features" ||
@@ -593,10 +622,7 @@ if (req.method === "GET") {
     }
 
     if (path === "/api/founder-inbox") {
-      const studioManifest = (() => {
-        try { return JSON.parse(readFileSync(join(ROOT, ".ai-org", "manifest.json"), "utf8")); }
-        catch { return null; }
-      })();
+      const studioManifest = readDispatchManifest(ROOT);
       const allowedRepositories = studioManifest?.allowedProductRepositories || [];
       const allowedRepositorySet = new Set(allowedRepositories.filter((value) => typeof value === "string").map((value) => value.toLowerCase()));
       const allowedProducts = products().filter((p) => allowedRepositorySet.has(String(p.repo || "").toLowerCase()));
@@ -860,11 +886,28 @@ if (req.method === "GET") {
     }
     if ((m = path.match(/^\/api\/products\/([a-z0-9-]+)\/feedback\/deliveries\/([0-9]+)$/)) && req.method === "GET") {
       const p = store.products.get(m[1]); if (!p) return json(res, 404, { error: "No such product" });
-      return json(res, 200, await feedbackDeliveryDetail(p, Number(m[2])));
+      return json(res, 200, await feedbackDeliveryDetail(p, Number(m[2]), correctionDispatch(req, p).canDispatch));
     }
     if ((m = path.match(/^\/api\/products\/([a-z0-9-]+)\/feedback\/submit$/)) && req.method === "POST") {
       const p = store.products.get(m[1]); if (!p) return json(res, 404, { error: "No such product" });
-      return json(res, 403, { error: "Feedback submission is paused until Studio can create and observe a canonical AI Org correction task. No worker dispatch is verified." });
+      const { canDispatch, founder, github } = correctionDispatch(req, p);
+      if (!founder) return json(res, 403, { error: "Only signed-in founders can request corrections on hosted Studio." });
+      if (req.headers["content-type"]?.split(";")[0].trim().toLowerCase() !== "application/json") {
+        return json(res, 415, { error: "Submit correction notes as JSON." });
+      }
+      let input;
+      try { input = await readBody(req, 65536); }
+      catch { return json(res, 400, { error: "Invalid correction request." }); }
+      if (input?.type !== "changes") return json(res, 400, { error: "Select Request correction to submit feedback." });
+      try {
+        const result = await submitFeedbackCorrection({
+          product: p, deliveryId: input.deliveryId, message: input.text, canDispatch, github,
+          getDelivery: (id) => ghJson(`repos/${p.repo}/issues/${id}`),
+        });
+        return json(res, result.status, result.data);
+      } catch {
+        return json(res, 502, { error: "GitHub did not confirm the correction. Check the delivery before retrying.", executionVerified: false });
+      }
     }
     if ((m = path.match(/^\/api\/products\/([a-z0-9-]+)\/feedback\/fixes$/)) && req.method === "GET") {
       const p = store.products.get(m[1]); if (!p) return json(res, 404, { error: "No such product" });

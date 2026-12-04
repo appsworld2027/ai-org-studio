@@ -22,7 +22,11 @@ if [ "$1 $2 $3" = "run download 1201" ] && [ "$5" = "appsworld2027/Parent-plus-"
   exit $?
 fi
 if [ "$1" = "api" ] && [ "$2" = "repos/appsworld2027/Parent-plus-" ]; then
-  echo '{"full_name":"appsworld2027/Parent-plus-","private":false}'
+  if [ -f "${STUDIO_HOME}/fake-private-product" ]; then
+    echo '{"full_name":"appsworld2027/Parent-plus-","private":true}'
+  else
+    echo '{"full_name":"appsworld2027/Parent-plus-","private":false}'
+  fi
   exit 0
 fi
 [ "$1" = api ] || { echo "fake gh: unsupported $*" >&2; exit 2; }

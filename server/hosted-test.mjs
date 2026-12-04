@@ -1,3 +1,4 @@
+import { resolveReleaseCommit } from "./release-commit.mjs";
 import { createServer } from "node:http";
 import { readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
@@ -27,7 +28,14 @@ const headers = {
   "X-Content-Type-Options": "nosniff",
   "Content-Security-Policy": "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
 };
+export function configuredFounderIds(env = process.env) {
+  const ids = (env.STUDIO_FOUNDER_USER_IDS || "").split(",").map(id => id.trim());
+  return new Set(["352282836", ...ids.filter(id => /^[1-9][0-9]*$/.test(id))]);
+}
+
 export function makeHostedTest({ env = process.env, request = fetch } = {}) {
+  const founderIds = configuredFounderIds(env);
+  const commitSha = resolveReleaseCommit(env);
   const token = env.STUDIO_ACTIONS_TOKEN?.trim();
   const github = async (path, { token: requestToken, ...options } = {}) => {
     const response = await request(`https://api.github.com/${path}`, {
@@ -59,7 +67,9 @@ export function makeHostedTest({ env = process.env, request = fetch } = {}) {
     try {
       const url = new URL(req.url, "http://localhost");
       const path = url.pathname;
-      if (req.method === "GET" && path === "/healthz") return send(200, { ok: true });
+      if (req.method === "GET" && path === "/healthz") {
+        return send(200, { ok: true, commitSha }, commitSha ? { "x-studio-commit": commitSha } : {});
+      }
       if (req.method === "GET" && Object.hasOwn(assets, path)) {
         const [file, type] = assets[path];
         return send(200, readFileSync(new URL(file, import.meta.url), "utf8"), { "Content-Type": type });
@@ -80,12 +90,12 @@ export function makeHostedTest({ env = process.env, request = fetch } = {}) {
       const user = signin.user(req);
       if (!user) return send(401, { error: "Sign in with an approved GitHub account." });
       if (req.method === "GET" && Object.hasOwn(pilotAssets, path)) {
-        if (user.id !== founderId) return send(403, { error: "The reviewed pilot is available to the founder." });
+        if (!founderIds.has(user.id)) return send(403, { error: "The reviewed pilot is available to the founder." });
         const [file, type] = pilotAssets[path];
         return send(200, readFileSync(new URL(file, import.meta.url), "utf8"), { "Content-Type": type });
       }
       if (req.method === "GET" && path === "/api/quality") {
-        return send(200, { ...(await quality.status()), login: user.login, canRun: !!token, canSubmitFeature: !!token && user.id === founderId });
+        return send(200, { ...(await quality.status()), login: user.login, canRun: !!token, canSubmitFeature: !!token && founderIds.has(user.id), commitSha });
       }
       if (req.method === "POST" && path === "/api/quality") {
         if (!token) return send(503, { error: "Offline workflow dispatch is awaiting setup." });
@@ -95,13 +105,13 @@ export function makeHostedTest({ env = process.env, request = fetch } = {}) {
       }
       const intakeRun = path.match(/^\/api\/features\/([1-9]\d{0,15})$/);
       if ((req.method === "POST" && path === "/api/features") || (req.method === "GET" && intakeRun)) {
-        if (user.id !== founderId) return send(403, { error: "Feature intake is available to the founder." });
+        if (!founderIds.has(user.id)) return send(403, { error: "Feature intake is available to the founder." });
         if (!token) return send(503, { error: "AI Org feature intake is awaiting setup." });
         if (intakeRun) {
           const id = Number(intakeRun[1]);
           const run = await github(`${API}/runs/${id}`, { token });
           if (run.id !== id || run.path !== `.github/workflows/${intakeWorkflow}` ||
-              run.event !== "workflow_dispatch" || run.head_branch !== "main" || String(run.actor?.id) !== founderId) {
+              run.event !== "workflow_dispatch" || run.head_branch !== "main" || !founderIds.has(String(run.actor?.id))) {
             return send(404, { error: "Feature intake run not found." });
           }
           let pilot = null;
@@ -135,7 +145,7 @@ export function makeHostedTest({ env = process.env, request = fetch } = {}) {
         }
         if (!idea || idea.length > 2000) return send(400, { error: "Describe the feature in 1–2,000 characters." });
         const actor = await github("user", { token });
-        if (String(actor?.id) !== founderId) return send(503, { error: "The intake credential is not configured for the founder workflow." });
+        if (!founderIds.has(String(actor?.id))) return send(503, { error: "The intake credential is not configured for the founder workflow." });
         const receipt = await github(`${API}/workflows/${intakeWorkflow}/dispatches`, {
           token, method: "POST",
           body: JSON.stringify({ ref: "main", return_run_details: true, inputs: { idea, product_repo: pilotRepository } }),
