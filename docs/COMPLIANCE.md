@@ -45,6 +45,16 @@ The current Studio is a local, key-protected instance. It does not yet provide d
 
 ## 7. Deferred risks and release prerequisites
 
-The founder has deferred broad security remediation. Keep that debt visible. This deferral does not waive immediate hard requirements for zero-charge model eligibility, private data handling, least-privilege credentials, repository authorization, branch protections, independent quality gates, founder-only preview controls or verified rollback before release.
+The founder has deferred broad security remediation. Keep that debt visible and do not turn deferred controls into development-time admission gates. Repository configuration and branch checks remain as actually configured; unknown provider, access, review or release evidence must be shown as unknown rather than treated as success.
 
 A public or multi-tenant Studio offering requires a separate security, privacy, operational and legal assessment. No claim is made here that the current local installation is certified for third-party hosting.
+
+## 2026-12-04 founder decision — development access
+
+Development and Maya testing may use public source repositories. Their issue
+content is publicly visible. Privacy, provider eligibility, recovery, worker
+isolation and broad security controls are recorded as pre-launch technical debt
+and must not pause ordinary development. Studio staging may be opened only for
+the named Render test service using `STUDIO_STAGING_OPEN_ACCESS=true`; it does
+not grant access to production. Worker execution, independent evaluation and
+release state must continue to be reported from real evidence.

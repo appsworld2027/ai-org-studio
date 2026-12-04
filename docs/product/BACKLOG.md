@@ -26,8 +26,8 @@ Source of truth: `docs/FEATURE_CONTRACT.md`, sections 3–5. This backlog is int
 
 ## Current blockers
 
-- Canonical dispatch remains fail-closed until a current provider-enforced zero-charge eligibility receipt, adapter qualification and repository admission are verified.
+- Registered product repositories can receive Maya's canonical issue task without a Studio-side provider/recovery admission hold. AI Org execution and its result remain unverified until canonical workflow evidence appears; provider identity, billing, terms and independent role qualification remain launch debt and display as unknown.
 - Founder-test previews remain blocked until access protection is independently verified for the exact candidate. The current Studio runtime has no trusted Vercel protection receipt integration.
 - Feedback correction remains paused until it can create and observe a canonical correction task with worker receipts.
 - Shared founder identity and decision attribution require a deliberate authentication and shared-state design.
-- Broad security remediation remains deferred per founder direction; this does not permit weakening existing gates.
+- Broad security, privacy, provider and recovery controls are deferred per founder direction as launch technical debt. Product code and task routing should not reintroduce these as development-time admission gates. Existing repository checks and truthful execution evidence remain in force.

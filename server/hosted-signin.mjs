@@ -6,6 +6,12 @@ const github = "https://github.com";
 const cookie = (name, value, age) => `${name}=${value}; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=${age}`;
 const random = () => randomBytes(32).toString("base64url");
 
+export function stagingOpenAccessEnabled(env) {
+  return env.STUDIO_STAGING_OPEN_ACCESS === "true" &&
+    env.RENDER_SERVICE_NAME === "ai-org-studio-test" &&
+    env.RENDER_EXTERNAL_URL === "https://ai-org-studio-test.onrender.com";
+}
+
 export function hostedSignInSettings(env) {
   let origin;
   try {

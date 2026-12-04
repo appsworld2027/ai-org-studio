@@ -44,7 +44,7 @@ import { evaluateWorkerPolicy } from "./execution-policy.mjs";
 import { STUDIO_CAPABILITY_PACKS } from "./execution-broker.mjs";
 import { readWorkerPolicy, workerPolicyNote } from "./worker-policy.mjs";
 import { makeHostedTest } from "./hosted-test.mjs";
-import { makeHostedSignIn } from "./hosted-signin.mjs";
+import { makeHostedSignIn, stagingOpenAccessEnabled } from "./hosted-signin.mjs";
 import { legacyEnginesEnabled } from "./legacy-engine-policy.mjs";
 import { evaluateQualityEvidence } from "./quality-evidence.mjs";
 import { makeNotificationCenter } from "./notifications.mjs";
@@ -75,11 +75,12 @@ const garage = makeGarage({ dir: expand(process.env.STUDIO_GARAGE || "~/studio-g
 const connectors = makeConnectors({ dir: store.dir, root: resolve(dirname(fileURLToPath(import.meta.url)), ".."), log: (...a) => console.log(new Date().toISOString().slice(11, 19), ...a) });
 const settings = (() => { try { return JSON.parse(readFileSync(process.env.STUDIO_CONFIG || join(ROOT, "studio.config.json"), "utf8")); } catch { return {}; } })();
 const hosted = process.env.STUDIO_HOSTED_FULL === "true";
+const stagingOpenAccess = hosted && stagingOpenAccessEnabled(process.env);
 const stagingPreviews = process.env.STUDIO_STAGING_PREVIEWS === "true";
 const syntheticPreviewRepo = process.env.STUDIO_STAGING_PREVIEW_REPO?.trim().toLowerCase();
 const hostedEnv = { ...process.env };
 const hostedCompanion = hosted ? makeHostedTest({ env: hostedEnv }) : null;
-const hostedSignIn = hosted ? makeHostedSignIn({
+const hostedSignIn = hosted && !stagingOpenAccess ? makeHostedSignIn({
   env: hostedEnv,
   request: fetch,
   api: async (path, { token }) => {
@@ -92,7 +93,7 @@ const hostedSignIn = hosted ? makeHostedSignIn({
     return response.json();
   },
 }) : null;
-if (hosted && !hostedSignIn.configured) throw Error("Full Studio GitHub sign-in settings are incomplete");
+if (hosted && !stagingOpenAccess && !hostedSignIn.configured) throw Error("Full Studio GitHub sign-in settings are incomplete");
 const PORT = Number(process.env.STUDIO_PORT || (hosted && process.env.PORT) || settings.port || 8484);
 const HOST = process.env.STUDIO_HOST || "0.0.0.0";
 const TOKEN = process.env.STUDIO_TOKEN || randomBytes(18).toString("base64url");
@@ -108,10 +109,11 @@ if (!store.products.raw().length && Array.isArray(settings.products)) for (const
 // ---------- auth: a random key in the first URL, then an HttpOnly cookie ----------
 const COOKIE = "studio_key";
 const same = (a = "", b = "") => a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
-const cookieOk = (req) => { if (hostedSignIn) return Boolean(hostedSignIn.user(req)); const m = (req.headers.cookie || "").match(new RegExp(`(?:^|;\\s*)${COOKIE}=([^;]+)`)); return !!m && same(m[1], TOKEN); };
+const cookieOk = (req) => { if (stagingOpenAccess) return true; if (hostedSignIn) return Boolean(hostedSignIn.user(req)); const m = (req.headers.cookie || "").match(new RegExp(`(?:^|;\\s*)${COOKIE}=([^;]+)`)); return !!m && same(m[1], TOKEN); };
 // Cross-site protection for WebSockets and state-changing requests. Proxies (Cloud Shell, Codespaces) may rewrite Host.
 function originOk(req) {
   const o = req.headers.origin; if (!o) return false;
+  if (stagingOpenAccess) return o === new URL(process.env.RENDER_EXTERNAL_URL).origin && req.headers["sec-fetch-site"] !== "cross-site";
   if (hostedSignIn) return o === hostedSignIn.origin && req.headers["sec-fetch-site"] !== "cross-site";
   let host; try { host = new URL(o).host; } catch { return false; }
   const pub = publicUrl(PORT); let pubHost = ""; try { pubHost = new URL(pub).host; } catch { /* none */ }
@@ -511,7 +513,7 @@ const server = http.createServer(async (req, res) => {
   try {
     const url = new URL(req.url, "http://x"), path = url.pathname;
     if (path === "/healthz") return send(res, 200, "ok");
-    if (hostedSignIn) {
+    if (hosted) {
       if (path === "/web-test" || path === "/hosted-test.css" || path === "/hosted-test.js" ||
           path === "/api/quality" || path === "/api/logout" || path === "/api/features" ||
           path.startsWith("/api/features/") || path.startsWith("/pilot/")) {
@@ -519,14 +521,14 @@ const server = http.createServer(async (req, res) => {
         hostedCompanion.emit("request", req, res);
         return;
       }
-      if (req.method === "GET" && ["/auth/github", "/auth/github/callback"].includes(path)) {
+      if (!stagingOpenAccess && req.method === "GET" && ["/auth/github", "/auth/github/callback"].includes(path)) {
         const result = path.endsWith("/callback") ? await hostedSignIn.complete(req, url.searchParams) : hostedSignIn.begin();
         return send(res, 302, "", "text/plain", result);
       }
-      if (!cookieOk(req) && path === "/" && req.method === "GET") {
+      if (!stagingOpenAccess && !cookieOk(req) && path === "/" && req.method === "GET") {
         return send(res, 200, '<!doctype html><meta charset="utf-8"><title>AI Org Studio</title><link rel="stylesheet" href="/signin.css"><main><h1>AI Org Studio</h1><a href="/auth/github">Sign in with GitHub</a></main>', "text/html; charset=utf-8");
       }
-      if (req.method === "GET" && path === "/signin.css") return send(res, 200, readFileSync(join(ROOT,"public/hosted-test.css")), "text/css");
+      if (!stagingOpenAccess && req.method === "GET" && path === "/signin.css") return send(res, 200, readFileSync(join(ROOT,"public/hosted-test.css")), "text/css");
     }
     // The key may arrive as ?k=… or, when typed after Cloud Shell's own "?authuser=0", as "?authuser=0?k=…".
     const k = url.searchParams.get("k") || (String(req.url).match(/[?&]k=([A-Za-z0-9_-]{16,})/) || [])[1] || "";
