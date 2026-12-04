@@ -342,7 +342,7 @@ async function teamPlan(p) {
     })),
     rows, error, workerPolicy,
     preferredEngine: saved.preferredEngine || "",
-    note: workerPolicyNote(workerPolicy) + " Local key presence is displayed separately and never establishes provider-enforced zero-charge billing, model identity, adapter qualification or worker dispatch eligibility; Founder Inbox dispatch remains disabled."
+    note: workerPolicyNote(workerPolicy) + " Studio can queue tasks for approved repositories; the canonical AI Org worker verifies provider eligibility before inference. Local key presence is not proof of worker execution or billing."
   };
 }
 function workerPolicyFor(p, requestedEngine = "free") {
@@ -605,37 +605,40 @@ if (req.method === "GET") {
         claimDir: join(store.dir, "dispatch-claims"),
         run: async (args) => JSON.parse(await gh(args))
       });
-      const workerAvailability = async (product) => {
-        if (process.env.NODE_ENV !== "production" && process.env.STUDIO_TEST_MODE === "1" && process.env.STUDIO_TEST_FREE_WORKER_AVAILABLE === "1") {
-          return { eligible: true, status: "test-eligible", reason: "" };
+      const publicCodeDataPolicy = studioManifest?.publicCodeDataPolicy;
+      const publicCodeDataPolicyVerified =
+        publicCodeDataPolicy?.scope === "public-source-code-and-synthetic-test-data-only" &&
+        publicCodeDataPolicy.prohibitSecrets === true &&
+        publicCodeDataPolicy.prohibitProductionCredentials === true &&
+        publicCodeDataPolicy.prohibitCustomerPersonalData === true &&
+        publicCodeDataPolicy.prohibitChildPersonalData === true;
+      const publicCodeAllowed = (repository) =>
+        Array.isArray(studioManifest?.allowedPublicCodeRepositories) &&
+        studioManifest.allowedPublicCodeRepositories.some(value =>
+          typeof value === "string" && value.toLowerCase() === String(repository || "").toLowerCase());
+      const verifyProductRepositoryScope = async (product) => {
+        let repositoryInfo;
+        try { repositoryInfo = await github.getRepository({ repository: product.repo }); }
+        catch {
+          return { allowed: false, reason: "Could not verify the exact GitHub repository identity for " + product.repo + "." };
         }
-        const policy = await readWorkerPolicy({
-          ghJson,
-          readManifest: () => readFileSync(join(product.dir, ".ai-org", "manifest.json"), "utf8")
-        });
-        return { eligible: policy.dispatchEligible === true, status: policy.status, reason: workerPolicyNote(policy) };
+        if (typeof repositoryInfo?.fullName !== "string" ||
+            repositoryInfo.fullName.toLowerCase() !== product.repo.toLowerCase() ||
+            typeof repositoryInfo.private !== "boolean") {
+          return { allowed: false, reason: "Could not verify the exact GitHub repository identity and visibility for " + product.repo + "." };
+        }
+        if (repositoryInfo.private === true) return { allowed: true };
+        if (publicCodeAllowed(product.repo) && publicCodeDataPolicyVerified) return { allowed: true };
+        return { allowed: false, reason: "Public repository is not approved for public-source and synthetic-test-data-only work: " + product.repo + "." };
       };
       const canDispatch = async () => {
         const verified = [];
         const blockers = [];
         if (!allowedProducts.length) blockers.push("No allowlisted product repository is registered.");
         for (const product of allowedProducts) {
-          let worker = { eligible: false, reason: "Authoritative worker policy could not be verified." };
-          let repositoryInfo = null;
-          try { worker = await workerAvailability(product); }
-          catch (error) { worker.reason = "Worker policy lookup failed: " + String(error.message || error).slice(0, 180); }
-          try { repositoryInfo = await github.getRepository({ repository: product.repo }); }
-          catch { blockers.push(product.name + ": could not verify repository privacy for " + product.repo + "."); }
-
-          if (!worker.eligible) {
-            blockers.push(product.name + ": " + (worker.reason || "provider-enforced zero-charge worker eligibility is unverified; dispatch is paused."));
-          }
-          if (repositoryInfo && repositoryInfo.private !== true) {
-            blockers.push(product.name + ": repository is public; current external product-caller policy requires a private repository.");
-          }
-          if (worker.eligible && repositoryInfo?.private === true) {
-            verified.push({ id: product.id, name: product.name, repo: product.repo });
-          }
+          const scope = await verifyProductRepositoryScope(product);
+          if (scope.allowed) verified.push({ id: product.id, name: product.name, repo: product.repo });
+          else blockers.push(product.name + ": " + scope.reason);
         }
         return {
           enabled: verified.length > 0,
@@ -656,10 +659,8 @@ if (req.method === "GET") {
           const product = allowedProducts.find(p => p.id === task.productId &&
             String(p.repo || "").toLowerCase() === String(task.repository || "").toLowerCase());
           if (!product) throw new Error("Founder decision target is not an allowlisted product.");
-          const worker = await workerAvailability(product);
-          if (!worker.eligible) throw new Error(worker.reason || "Verified zero-charge worker eligibility is required.");
-          const repositoryInfo = await github.getRepository({ repository: product.repo });
-          if (repositoryInfo?.private !== true) throw new Error("External product-caller policy requires a verified private repository.");
+          const scope = await verifyProductRepositoryScope(product);
+          if (!scope.allowed) throw new Error(scope.reason);
           return github.addIssueComment({
             repository: product.repo,
             issueNumber: task.githubIssueNumber,
@@ -677,8 +678,8 @@ if (req.method === "GET") {
           return allowedProducts.length === 1 ? allowedProducts[0] : null;
         },
         dispatch: async ({ task, product }) => {
-          const worker = await workerAvailability(product);
-          if (!worker.eligible) throw new Error(worker.reason || "Provider-enforced zero-charge eligibility is unverified; task dispatch is paused.");
+          const scope = await verifyProductRepositoryScope(product);
+          if (!scope.allowed) throw new Error(scope.reason);
           const productManifestPath = join(product.dir, ".ai-org", "manifest.json");
           let productManifest;
           try { productManifest = JSON.parse(readFileSync(productManifestPath, "utf8")); }
@@ -692,8 +693,6 @@ if (req.method === "GET") {
             title: task.title,
             description: task.description,
             requestId: task.requestId,
-            availableEngines: { free: worker.eligible },
-            providerEligibilityVerified: worker.eligible,
             github
           });
         }
