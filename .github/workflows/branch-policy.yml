@@ -15,7 +15,6 @@ jobs:
   branch-policy:
     uses: appsworld2027/parent-plus-ai-org/.github/workflows/reusable-branch-policy.yml@main
     with:
-      max_branches_per_tool: 3
       current_branch: ${{ github.head_ref || (github.ref_name == 'main' && '' || github.ref_name) }}
       event_name: ${{ github.event_name }}
       ref_type: ${{ github.ref_type }}
