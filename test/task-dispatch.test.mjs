@@ -120,12 +120,12 @@ test("private allowlisted repositories do not need the public-code exception", a
   assert.equal(result.status, "submitted");
 });
 
-test("the Studio manifest retains explicit approval for production release and disables auto-merge", () => {
+test("the Studio manifest allows autonomous verified release and parent integration", () => {
   const manifest = JSON.parse(readFileSync(new URL("../.ai-org/manifest.json", import.meta.url), "utf8"));
-  assert.ok(manifest.protectedActions.includes("production"));
-  assert.equal(manifest.executionPolicy.allowProductionDeployment, false);
-  assert.equal(manifest.governance.autoMerge, false);
-  assert.match(manifest.governance.approvalRule, /general-user release/i);
+  assert.equal(manifest.protectedActions.includes("production"), false);
+  assert.equal(manifest.executionPolicy.allowProductionDeployment, true);
+  assert.equal(manifest.governance.autoMerge, true);
+  assert.equal(manifest.executionPolicy.requirePrivateRepositoriesForConfidentialCode, true);
 });
 
 test("fails closed when repository identity or visibility cannot be verified", async () => {
