@@ -93,10 +93,25 @@ export async function dispatchTask({
     };
   }
 
-  // The canonical worker explicitly admits only private external callers.
-  // Public-source scope governs data classification, not caller authorization.
-  if (repositoryInfo.private !== true) {
-    return { status: "paused", reason: "The canonical worker requires a private external caller repository; public-code approval cannot override it." };
+  // Public repositories are eligible only when this exact repository is
+  // explicitly approved for public-source + synthetic-data work. The manifest
+  // already separates this scope from confidential/private product work.
+  const publicCodeApproved = allowlistedRepository(
+    studioManifest?.allowedPublicCodeRepositories,
+    repository
+  );
+  const publicDataPolicy = studioManifest?.publicCodeDataPolicy;
+  const publicDataPolicyVerified =
+    publicDataPolicy?.scope === "public-source-code-and-synthetic-test-data-only" &&
+    publicDataPolicy.prohibitSecrets === true &&
+    publicDataPolicy.prohibitProductionCredentials === true &&
+    publicDataPolicy.prohibitCustomerPersonalData === true &&
+    publicDataPolicy.prohibitChildPersonalData === true;
+  if (repositoryInfo.private !== true && !(publicCodeApproved && publicDataPolicyVerified)) {
+    return {
+      status: "paused",
+      reason: "Public repository dispatch requires an explicit public-code allowlist entry and the complete synthetic-only data policy."
+    };
   }
 
   const slug = "studio-" + createHash("sha256").update(requestId).digest("hex");
