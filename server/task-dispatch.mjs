@@ -88,6 +88,16 @@ export async function dispatchTask({
   const repositoryScope = await verifyProductRepositoryScope({ github, studioManifest, repository });
   if (!repositoryScope.allowed) return { status: "paused", reason: repositoryScope.reason };
 
+  // Permission to read public source never authorizes publishing a founder's draft.
+  // This adapter creates issues in the source repository and has no private intake.
+  if (repositoryInfo.private === false) {
+    return {
+      status: "paused",
+      dispatchEligible: false,
+      reason: "Public source is approved, but the private Maya dispatch route is not available yet. No public GitHub issue was created."
+    };
+  }
+
   const slug = "studio-" + createHash("sha256").update(requestId).digest("hex");
   // Keep user content out of the machine-readable assignment line. A quoted
   // Founder instruction cannot inject a conflicting Feature slug or legacy stage.

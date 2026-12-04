@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { dispatchTask } from "../server/task-dispatch.mjs";
@@ -84,14 +84,20 @@ test("never creates a task in a public repository without explicit public-code a
   assert.equal(created, false);
 });
 
-test("submits an explicitly approved public repository with the complete synthetic-only data policy", async () => {
+test("approved public source never publishes founder text or reports dispatch", async () => {
   const args = input();
   args.github.getRepository = async () => ({ fullName: PARENT_REPO, private: false });
+  args.title = "Private founder title";
+  args.description = "Private founder conversation";
+  let writes = 0;
+  args.github.ensureTask = async () => { writes++; throw new Error("unexpected public write"); };
   const result = await dispatchTask(args);
-  assert.equal(result.status, "submitted");
-  assert.equal(result.repository, PARENT_REPO);
-  assert.equal(result.executionVerified, false);
-  assert.equal(result.workerDispatchStatus, "issue-created-awaiting-worker");
+  assert.equal(writes, 0);
+  assert.equal(result.status, "paused");
+  assert.equal(result.dispatchEligible, false);
+  assert.equal(result.taskUrl, undefined);
+  assert.match(result.reason, /private Maya dispatch route/i);
+  assert.doesNotMatch(JSON.stringify(result), /Private founder/);
 });
 
 test("public repository approval is rejected if any synthetic-only data protection is missing", async () => {
@@ -114,13 +120,12 @@ test("private allowlisted repositories do not need the public-code exception", a
   assert.equal(result.status, "submitted");
 });
 
-test("public-code exception is honoured when all explicit synthetic-only scope protections exist", async () => {
-  const args = input();
-  args.github.getRepository = async () => ({ fullName: PARENT_REPO, private: false });
-  const result = await dispatchTask(args);
-  assert.equal(result.status, "submitted");
-  assert.equal(result.repository, PARENT_REPO);
-  assert.equal(result.executionVerified, false);
+test("the Studio manifest retains explicit approval for production release and disables auto-merge", () => {
+  const manifest = JSON.parse(readFileSync(new URL("../.ai-org/manifest.json", import.meta.url), "utf8"));
+  assert.ok(manifest.protectedActions.includes("production"));
+  assert.equal(manifest.executionPolicy.allowProductionDeployment, false);
+  assert.equal(manifest.governance.autoMerge, false);
+  assert.match(manifest.governance.approvalRule, /general-user release/i);
 });
 
 test("fails closed when repository identity or visibility cannot be verified", async () => {
