@@ -35,39 +35,42 @@ export async function dispatchTask({
     throw new Error("Repository is not allowlisted for product dispatch");
   }
 
-  if (requestedEngine === "free" && providerEligibilityVerified !== true) {
-    return { status: "paused", dispatchEligible: false, reason: "Provider-enforced zero-charge eligibility is unverified; no task was submitted." };
+  // Studio owns founder intake and canonical issue creation. It must not duplicate
+  // the AI Org worker's provider/billing admission gate before the task even exists.
+  // The canonical worker verifies model eligibility before any inference.
+  if (studioManifest?.executionPolicy?.enabled === false) {
+    return { status: "paused", dispatchEligible: false, reason: "Studio task intake is disabled by its manifest." };
+  }
+  if (!productManifest || typeof productManifest !== "object") {
+    return { status: "paused", dispatchEligible: false, reason: "Product manifest is unavailable." };
+  }
+  if (productManifest.executionPolicy?.enabled === false) {
+    return { status: "paused", dispatchEligible: false, reason: "Product execution is explicitly disabled by its manifest." };
+  }
+  if (!productManifest.executionPolicy && !(
+    Array.isArray(studioManifest?.inheritProductExecutionPolicyFor) &&
+    allowlistedRepository(studioManifest.inheritProductExecutionPolicyFor, repository)
+  )) {
+    return { status: "paused", dispatchEligible: false, reason: "Product execution policy is missing and inheritance is not approved." };
   }
 
-  const studioPolicy = evaluateWorkerPolicy({
+  // A direct bounded Studio broker call still requires its own engine admission.
+  const studioPolicy = broker ? evaluateWorkerPolicy({
     manifest: studioManifest,
     requestedEngine,
     availableEngines,
     workerReady,
     isolatedBrokerReady
-  });
-  if (!studioPolicy.allowed) return { status: "paused", dispatchEligible: false, reason: studioPolicy.reason };
-
-  let productPolicy;
-  if (productManifest && typeof productManifest === "object" && productManifest.executionPolicy) {
-    productPolicy = evaluateWorkerPolicy({
-      manifest: productManifest,
-      requestedEngine,
-      availableEngines,
-      workerReady,
-      isolatedBrokerReady
-    });
-  } else if (
-    productManifest && typeof productManifest === "object" &&
-    Array.isArray(studioManifest?.inheritProductExecutionPolicyFor) &&
-    allowlistedRepository(studioManifest.inheritProductExecutionPolicyFor, repository)
-  ) {
-    // Explicitly approved inheritance for products whose manifest predates executionPolicy.
-    productPolicy = studioPolicy;
-  } else {
-    return { status: "paused", dispatchEligible: false, reason: "Product execution policy is missing and inheritance is not approved" };
+  }) : null;
+  if (broker && !studioPolicy.allowed) {
+    return { status: "paused", dispatchEligible: false, reason: studioPolicy.reason };
   }
-  if (!productPolicy.allowed) return { status: "paused", reason: productPolicy.reason };
+  const productPolicy = broker && productManifest.executionPolicy
+    ? evaluateWorkerPolicy({ manifest: productManifest, requestedEngine, availableEngines, workerReady, isolatedBrokerReady })
+    : studioPolicy;
+  if (broker && !productPolicy?.allowed) {
+    return { status: "paused", dispatchEligible: false, reason: productPolicy?.reason || "Product execution policy is unavailable." };
+  }
 
   if (
     typeof title !== "string" || !title.trim() || title.length > 200 ||
@@ -129,8 +132,8 @@ export async function dispatchTask({
     instruction,
     "",
     "## Execution constraints",
-    "- Approved free-only AI Org router; every model must be on a verified zero-cost allowlist.",
-    "- No paid model, paid API, paid fallback, subscription login or automatic upgrade.",
+    "- Studio creates the canonical task; the AI Org worker selects and verifies its execution route before any model inference.",
+    "- Studio issue creation is not proof of worker execution, provider eligibility or billing; verify the worker receipt separately.",
     "- Public repository work is limited to public source code and synthetic test data.",
     "- Never send secrets, production credentials, customer personal data or child personal data to hosted model providers.",
     "- AI Org owns planning, orchestration, implementation, independent QA and repair.",
@@ -144,7 +147,7 @@ export async function dispatchTask({
     requestId,
     title: taskTitle,
     body,
-    labels: [stage, `engine:${studioPolicy.engine}`]
+    labels: broker ? [stage, `engine:${studioPolicy.engine}`] : [stage]
   });
 
   if (!Number.isInteger(task?.number) || task.number <= 0 || typeof task?.url !== "string" || task.url.toLowerCase() !== `https://github.com/${repository.toLowerCase()}/issues/${task.number}`) {
@@ -189,7 +192,7 @@ export async function dispatchTask({
     taskUrl: task.url,
     requestId,
     assignedRole,
-    engine: studioPolicy.engine,
+    engine: "router",
     provider: "selected by the canonical AI Org router",
     model: "selected by the canonical AI Org router",
     workerDispatchStatus: "issue-created-awaiting-worker",
