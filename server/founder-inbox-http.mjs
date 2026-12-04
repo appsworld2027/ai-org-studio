@@ -20,7 +20,7 @@ export async function handleFounderInbox(req, res, inbox, options = {}) {
   const recoveryBlocker = "Hosted founder dispatch is paused until signed receipt recovery is configured.";
   async function decisionGate(task) {
     if (recoveryRequired && !recoveryAvailable) return { enabled: false, reason: recoveryBlocker };
-    const fallback = "Could not verify private repository and free-only worker eligibility; founder commands are paused.";
+    const fallback = "Could not verify that the product repository is authorized for the requested data scope; founder commands are paused.";
     if (typeof options.canDispatch !== "function") return { enabled: false, reason: fallback };
     try {
       const gate = await options.canDispatch();
@@ -78,7 +78,7 @@ export async function handleFounderInbox(req, res, inbox, options = {}) {
     let gate = { enabled: dispatchEnabled, products: options.products || [], reason: "" };
     if (recoveryReady && dispatchEnabled && typeof options.canDispatch === "function") {
       try { gate = await options.canDispatch(); }
-      catch { gate = { enabled: false, products: [], reason: "Could not verify repository privacy; dispatch is paused." }; }
+      catch { gate = { enabled: false, products: [], reason: "Could not verify the approved product repository scope; dispatch is paused." }; }
     }
     const registered = options.products || gate?.products || [];
     const dispatchProductIds = dispatchEnabled && gate?.enabled === true && recoveryReady
@@ -101,7 +101,7 @@ export async function handleFounderInbox(req, res, inbox, options = {}) {
       receiptRecoveryRequired: recoveryRequired,
       executionEnabled: enabled,
       executionReason: enabled ? "" : (!recoveryReady ? recoveryBlocker : (gate?.reason || (dispatchEnabled
-        ? "Repository privacy could not be verified; dispatch is paused."
+        ? "The approved product repository scope could not be verified; dispatch is paused."
         : "Founder requests are saved locally; AI Org dispatch is not connected."))),
       message: enabled
         ? "Founder requests create a canonical AI Org issue; actual worker execution must be verified separately."
@@ -264,7 +264,7 @@ export async function handleFounderInbox(req, res, inbox, options = {}) {
       if (gate?.enabled !== true || !includesProduct(gate.products, product.id, product.repo)) {
         return respond(423, {
           error: "Founder task dispatch is paused.",
-          message: gate?.reason || "The product repository must be private before dispatch.",
+          message: gate?.reason || "The product repository must be explicitly approved for its source and data scope before dispatch.",
           executionEnabled: false,
           receipt: { disposition: "not-dispatched", requestId: input.requestId, productId: product.id }
         });
@@ -294,7 +294,7 @@ export async function handleFounderInbox(req, res, inbox, options = {}) {
     if (result?.status === "paused") {
       const blocked = inbox.update(task.requestId, {
         status: "blocked",
-        dispatchError: String(result.reason || "Free-only execution policy blocked dispatch").slice(0, 500)
+        dispatchError: String(result.reason || "Canonical AI Org execution policy paused the worker").slice(0, 500)
       });
       return respond(200, {
         task: blocked,
