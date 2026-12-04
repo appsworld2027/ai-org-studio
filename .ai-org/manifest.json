@@ -3,7 +3,6 @@
   "adapterVersion": "2",
   "source": "appsworld2027/parent-plus-ai-org",
   "protectedActions": [
-    "production",
     "destructive",
     "paid",
     "credentials",
@@ -22,11 +21,11 @@
     "check": "npm test"
   },
   "governance": {
-    "autoMerge": false,
+    "autoMerge": true,
     "founders": [
       "appsworld2027"
     ],
-    "approvalRule": "No routine task-level approvals. Founders approve material strategy, new spend, destructive or privacy/security risks, and general-user release. Routine reversible work and parent-branch integration proceed under the canonical charter, actual repository protections, independent checks and the Zero Unmerged Branch Policy. No silence-as-approval."
+    "approvalRule": "No routine task-level or per-release founder approvals. Agents may merge into the recorded immediate parent, including main, and release within the authorized Studio scope after exact-commit verification, independent QA/review, required checks, production smoke and rollback/disable proof. Escalate only material strategy changes, new paid spend, destructive data-loss risks, legal/privacy risks or human-only platform authorization. Credential values remain protected."
   },
   "executionPolicy": {
     "enabled": true,
@@ -34,7 +33,7 @@
       "free"
     ],
     "allowPaidFallback": false,
-    "allowProductionDeployment": false,
+    "allowProductionDeployment": true,
     "requirePrivateRepositoriesForConfidentialCode": true
   },
   "memory": {
