@@ -656,6 +656,11 @@
   const ago = (iso) => { const m = Math.round((Date.now() - Date.parse(iso)) / 60000); return m < 1 ? "now" : m < 60 ? `${m} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : new Date(iso).toLocaleDateString(); };
   function renderBoard(b) {
     board = b;
+    const previewEvidenceCurrent = !b.stale && !b.error;
+    const app = cfg.stagingPreviews && !previewEvidenceCurrent ? null : b.app;
+    const previewLinkAllowed = url => Boolean(url && previewEvidenceCurrent &&
+      (!cfg.stagingPreviews || (app?.kind === "preview" && app.url === url)));
+    const demo = previewLinkAllowed(b.demo?.url) ? b.demo : null;
     const st = $("#boardStatus");
     st.className = "statusline" + (b.error ? " err" : "");
     st.textContent = b.error ? `Agent status could not refresh (${b.error}). Showing what was last loaded at ${new Date(b.updatedAt).toLocaleTimeString()}.` : `Live from GitHub · updated ${new Date(b.updatedAt).toLocaleTimeString()}`;
@@ -666,7 +671,7 @@
       .map(([label, count]) => el("div", {}, el("dt", { text: label }), el("dd", { text: String(count) }))));
     $("#founderReportedDone").hidden = !reportedDone && !mergedUnverified;
     $("#founderReportedDone").textContent = [reportedDone ? `${reportedDone} backlog item(s) are marked done, but none count as completed without verified integration evidence.` : "", mergedUnverified ? `${mergedUnverified} merged PR(s) await intended-parent or post-merge verification.` : ""].filter(Boolean).join(" ");
-    $("#founderPreview").textContent = b.demo ? `Verified preview available for ${b.demo.feature}` : b.previewPending ? `${b.previewPending} founder-test PR(s) have no verified preview` : "No verified founder-test preview";
+    $("#founderPreview").textContent = demo ? `Verified preview available for ${demo.feature}` : b.previewPending ? `${b.previewPending} founder-test PR(s) have no verified preview` : "No verified founder-test preview";
     const quality = $("#founderQuality");
     quality.replaceChildren(...b.quality.map((r) => el("li", {}, el("a", { href: r.url, target: "_blank", rel: "noopener",
       text: `${r.name} · ${r.conclusion || "unavailable"}${r.commit ? ` · ${r.commit.slice(0, 7)}` : ""}` }))));
@@ -710,12 +715,12 @@
       }
     }
     const badge = $("#workingBadge"); badge.hidden = !b.working.length; badge.textContent = `${b.working.length} active workflow links`;
-    $("#waitingWrap").hidden = !b.decisions.length && !b.demo;
+    $("#waitingWrap").hidden = !b.decisions.length && !demo;
     $("#waiting").replaceChildren(...b.decisions.map((item) => el("div", { class: "wait" },
       el("a", { href: item.url, target: "_blank", rel: "noopener", text: item.title }),
       el("small", { text: item.assignees.length ? `Assigned to ${item.assignees.join(", ")}` : "Decision owner unavailable" }))));
-    if (b.demo) $("#waiting").append(el("div", { class: "wait" },
-      el("a", { href: b.demo.url, target: "_blank", rel: "noopener", text: `Test preview for ${b.demo.feature}` })));
+    if (demo) $("#waiting").append(el("div", { class: "wait" },
+      el("a", { href: demo.url, target: "_blank", rel: "noopener", text: `Test preview for ${demo.feature}` })));
     const t = $("#tracks"); t.replaceChildren();
     t.append(el("div", { class: "trk head", role: "row" }, el("div", { role: "columnheader", text: "Feature" }), ...b.stages.map((s) => el("div", { role: "columnheader", text: s.name }))));
     for (const r of b.rows) {
@@ -727,14 +732,15 @@
       });
       const sub = r.kind === "queued" ? "queued on the backlog" : r.kind === "done" ? "verified integration" : r.kind === "reported_done" ? "Backlog marked done — integration not verified" : r.kind === "merged_unverified" ? `Merged into ${r.integration?.base || "unknown parent"} · post-merge checks ${r.integration?.checks || "unknown"} · ${r.integration?.reason || "verification pending"}` : `${r.who} · ${KIND[r.kind]}`;
       const tests = r.tests ? `Tests ${r.tests.passed}/${r.tests.total} passed${r.tests.failed ? `, ${r.tests.failed} failed` : ""}${r.tests.running ? `, ${r.tests.running} running` : ""}` : "Tests: none yet";
-      const dep = r.deploy ? "Verified Preview deployment" : "No verified Preview deployment";
-      t.append(el("div", { class: "trk", role: "row" }, el("div", { class: "name", role: "rowheader" }, el("b", { text: r.title }), el("small", { text: sub }), el("small", {}, `${tests} · `, r.deploy ? el("a", { href: r.deploy, target: "_blank", rel: "noopener", text: dep }) : dep)), ...cells));
+      const deploy = previewLinkAllowed(r.deploy) ? r.deploy : null;
+      const dep = deploy ? "Verified Preview deployment" : "No verified Preview deployment";
+      t.append(el("div", { class: "trk", role: "row" }, el("div", { class: "name", role: "rowheader" }, el("b", { text: r.title }), el("small", { text: sub }), el("small", {}, `${tests} · `, deploy ? el("a", { href: deploy, target: "_blank", rel: "noopener", text: dep }) : dep)), ...cells));
     }
     $("#feed").replaceChildren(...(b.feed.length ? b.feed.map((f) => el("a", { href: f.url, target: "_blank", rel: "noopener" }, el("time", { text: ago(f.at) }), f.actor ? `${f.actor} · ${f.text}` : f.text)) : [el("div", { class: "idle", text: "Nothing yet." })]));
     const focus = b.rows.find((r) => r.kind === "founder") || b.rows.find((r) => r.kind === "founder_test" || r.kind === "preview_pending" || r.kind === "merged_unverified") || b.rows.find((r) => r.kind === "agent" || r.kind === "loop" || r.kind === "blocked");
     $("#focus").hidden = !focus;
-    if (focus) { $("#focusTitle").textContent = focus.title; const p = $("#focusStage"); p.className = `stagepill ${focus.kind}`; p.textContent = focus.kind === "founder" ? "Waiting for founder decision" : focus.kind === "founder_test" ? "Ready for founder test" : focus.kind === "preview_pending" ? "Founder-test PR exists; preview not verified" : focus.kind === "merged_unverified" ? "Merged; integration verification pending" : `${b.stages.find((s) => s.id === focus.stage)?.name || ""}: ${focus.who}`; }
-    setApp(cfg.stagingPreviews && (b.stale || b.error) ? null : b.app);
+    if (focus) { $("#focusTitle").textContent = focus.title; const p = $("#focusStage"); p.className = `stagepill ${focus.kind}`; p.textContent = focus.kind === "founder" ? "Waiting for founder decision" : focus.kind === "founder_test" ? (previewLinkAllowed(focus.deploy) ? "Ready for founder test" : "Founder preview verification pending") : focus.kind === "preview_pending" ? "Founder-test PR exists; preview not verified" : focus.kind === "merged_unverified" ? "Merged; integration verification pending" : `${b.stages.find((s) => s.id === focus.stage)?.name || ""}: ${focus.who}`; }
+    setApp(app);
   }
 
   // ---------- Feedback Workflow ----------
