@@ -702,6 +702,7 @@ if (req.method === "GET") {
 
     if (path === "/api/config") return json(res, 200, {
       platform: platform(), workspace: WORKSPACE, stagingPreviews,
+      founderLogin: hostedSignIn?.user(req)?.login ?? null,
       products: products().map((p) => ({ id: p.id, name: p.name, repo: p.repo, productionUrl: p.productionUrl, baseBranch: p.baseBranch || "", prototypes: (p.prototypes || []).map((f) => f.split("/").pop()), ready: existsSync(p.dir) })),
       terminals: Object.entries(TERMINAL).map(([id, e]) => ({ id, name: e.name })),
       providers: publicProviders(store.keys.all()).filter((x) => x.id === "custom" || providerAllowed(x.id, process.env, x.base)), boardRefreshMs: Number(process.env.STUDIO_POLL_MS || 30000),
