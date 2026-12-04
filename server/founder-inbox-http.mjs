@@ -260,7 +260,7 @@ export async function handleFounderInbox(req, res, inbox, options = {}) {
     if (typeof options.canDispatch === "function") {
       let gate;
       try { gate = await options.canDispatch(); }
-      catch { gate = { enabled: false, reason: "Could not verify repository privacy; dispatch is paused." }; }
+      catch { gate = { enabled: false, reason: "Could not verify the approved product repository scope; dispatch is paused." }; }
       if (gate?.enabled !== true || !includesProduct(gate.products, product.id, product.repo)) {
         return respond(423, {
           error: "Founder task dispatch is paused.",
