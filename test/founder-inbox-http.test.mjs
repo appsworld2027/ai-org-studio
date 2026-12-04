@@ -52,22 +52,22 @@ test("GET exposes registered products and canonical dispatch state", async (t) =
   assert.deepEqual(res.body.products, [product]);
 });
 
-test("GET keeps public product visible but disables confidential dispatch", async (t) => {
+test("GET enables an explicitly approved public-source product for synthetic task intake", async (t) => {
   const store = inbox(t);
   const res = response();
   await handleFounderInbox(request("GET"), res, store, {
     products: [product],
     dispatch: async () => ({ status: "submitted" }),
     canDispatch: async () => ({
-      enabled: false,
-      products: [],
-      reason: "Parent Plus repository is public. Make it private before sending founder tasks."
+      enabled: true,
+      products: [product],
+      reason: ""
     })
   });
   assert.equal(res.statusCode, 200);
-  assert.equal(res.body.executionEnabled, false);
+  assert.equal(res.body.executionEnabled, true);
   assert.deepEqual(res.body.products, [product]);
-  assert.match(res.body.executionReason, /repository is public/i);
+  assert.deepEqual(res.body.dispatchProductIds, [product.id]);
 });
 
 test("POST creates one product-scoped GitHub task and persists the issue evidence", async (t) => {
@@ -99,38 +99,37 @@ test("POST creates one product-scoped GitHub task and persists the issue evidenc
   assert.equal(res.body.task.executionVerified, false);
 });
 
-test("POST blocks public repositories before storing or dispatching a task", async (t) => {
+test("POST queues an explicitly approved public-source task without requiring a private repository", async (t) => {
   const store = inbox(t);
   const res = response();
   let dispatched = false;
   await handleFounderInbox(request("POST", input), res, store, {
     resolveProduct: () => product,
-    dispatch: async () => { dispatched = true; throw new Error("must not run"); },
-    canDispatch: async () => ({
-      enabled: false,
-      products: [],
-      reason: "Parent Plus repository is public. Make it private before sending founder tasks."
-    })
+    dispatch: async () => {
+      dispatched = true;
+      return { status: "submitted", taskNumber: 77, taskUrl: "https://github.com/appsworld2027/Parent-plus-/issues/77" };
+    },
+    canDispatch: async () => ({ enabled: true, products: [product], reason: "" })
   });
-  assert.equal(res.statusCode, 423);
-  assert.equal(res.body.executionEnabled, false);
-  assert.match(res.body.message, /repository is public/i);
-  assert.equal(dispatched, false);
-  assert.deepEqual(res.body.receipt, { disposition: "not-dispatched", requestId: input.requestId, productId: product.id });
-  assert.equal(store.list().length, 0);
+  assert.equal(res.statusCode, 201);
+  assert.equal(res.body.executionEnabled, true);
+  assert.equal(dispatched, true);
+  assert.equal(res.body.task.status, "submitted");
+  assert.equal(res.body.task.executionVerified, false);
+  assert.equal(store.list().length, 1);
 });
 
-test("POST stores a blocked state when free-only policy denies dispatch", async (t) => {
+test("POST stores a blocked state when canonical task admission explicitly pauses", async (t) => {
   const store = inbox(t);
   const res = response();
   await handleFounderInbox(request("POST", input), res, store, {
     resolveProduct: () => product,
-    dispatch: async () => ({ status: "paused", reason: "Groq free route is unavailable" })
+    dispatch: async () => ({ status: "paused", reason: "Product execution is explicitly disabled by its manifest." })
   });
   assert.equal(res.statusCode, 200);
   assert.equal(res.body.task.status, "blocked");
   assert.equal(res.body.executionEnabled, false);
-  assert.match(res.body.message, /Groq free route is unavailable/);
+  assert.match(res.body.message, /Product execution is explicitly disabled/);
 });
 
 test("POST preserves a retryable local task when GitHub dispatch fails", async (t) => {
@@ -339,9 +338,9 @@ function submittedStore(t) {
   return store;
 }
 
-test("POST rechecks privacy and worker eligibility before posting either command", async (t) => {
+test("POST rechecks approved product repository scope before posting either command", async (t) => {
   const store = submittedStore(t);
-  const gates = [undefined, async () => ({ enabled: false, reason: "Repository is public" }), async () => ({ enabled: true, products: [{ ...product, repo: "other/repo" }] }), async () => { throw new Error("unavailable"); }];
+  const gates = [undefined, async () => ({ enabled: false, reason: "Product repository is not approved for this data scope" }), async () => ({ enabled: true, products: [{ ...product, repo: "other/repo" }] }), async () => { throw new Error("unavailable"); }];
   for (const action of ["approve", "reply"]) for (const canDispatch of gates) {
     const res = response();
     await handleFounderInbox(request("POST", { action, requestId: input.requestId, decisionVersion, message: "Revise scope" }), res, store, {
@@ -352,17 +351,17 @@ test("POST rechecks privacy and worker eligibility before posting either command
   assert.equal(store.get(input.requestId).status, "submitted");
 });
 
-test("GET marks conversation read-only when privacy or free eligibility cannot be verified", async (t) => {
+test("GET marks conversation read-only when approved product repository scope cannot be verified", async (t) => {
   const store = submittedStore(t);
   const req = request("GET");
   req.url = `/api/founder-inbox?requestId=${input.requestId}`;
   const res = response();
   await handleFounderInbox(req, res, store, {
-    canDispatch: async () => ({ enabled: false, reason: "Free eligibility is unverified" }), getConversation: readyConversation
+    canDispatch: async () => ({ enabled: false, reason: "Product repository scope is unverified" }), getConversation: readyConversation
   });
   assert.equal(res.statusCode, 200);
   assert.equal(res.body.canReply, false);
-  assert.match(res.body.replyDisabledReason, /Free eligibility/);
+  assert.match(res.body.replyDisabledReason, /Product repository scope/);
 });
 
 test("POST rejects a stale or missing decision version and never posts a command", async (t) => {
