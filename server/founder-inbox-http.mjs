@@ -74,13 +74,13 @@ export async function handleFounderInbox(req, res, inbox, options = {}) {
       }
     }
 
+    const recoveryReady = !recoveryRequired || recoveryAvailable;
     let gate = { enabled: dispatchEnabled, products: options.products || [], reason: "" };
-    if (dispatchEnabled && typeof options.canDispatch === "function") {
+    if (recoveryReady && dispatchEnabled && typeof options.canDispatch === "function") {
       try { gate = await options.canDispatch(); }
       catch { gate = { enabled: false, products: [], reason: "Could not verify repository privacy; dispatch is paused." }; }
     }
     const registered = options.products || gate?.products || [];
-    const recoveryReady = !recoveryRequired || recoveryAvailable;
     const dispatchProductIds = dispatchEnabled && gate?.enabled === true && recoveryReady
       ? registered.filter(product => includesProduct(gate.products, product.id, product.repo)).map(product => product.id)
       : [];

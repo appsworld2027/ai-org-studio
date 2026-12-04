@@ -69,6 +69,11 @@
   status.setAttribute("role", "status");
   status.setAttribute("aria-live", "polite");
 
+  const retry = document.createElement("button");
+  retry.type = "button";
+  retry.textContent = "Retry loading Founder Inbox";
+  retry.hidden = true;
+
   const tasks = document.createElement("section");
   const tasksHeading = document.createElement("h3");
   tasksHeading.textContent = "Your ideas and Maya conversations";
@@ -85,7 +90,7 @@
   close.onclick = () => dialog.close();
 
   form.append(productLabel, product, titleLabel, title, descriptionLabel, description, save, submit, notice);
-  dialog.append(heading, journey, form, status, tasks, conversation, close);
+  dialog.append(heading, journey, form, status, retry, tasks, conversation, close);
   ideaButton.after(button);
   document.body.append(dialog);
 
@@ -98,13 +103,24 @@
   let executionReason = "";
   let dispatchProductIds = new Set();
   let submissionInFlight = false;
-  const selectionCanDispatch = () => executionEnabled && dispatchProductIds.has(product.value);
+  let inboxLoadState = "idle";
+  const selectionCanDispatch = () => inboxLoadState === "ready" && executionEnabled && dispatchProductIds.has(product.value);
   function updateDispatchControls() {
     submit.disabled = submissionInFlight || !selectionCanDispatch();
-    save.disabled = submissionInFlight || !products.length;
-    product.disabled = submissionInFlight || !products.length;
+    save.disabled = submissionInFlight || inboxLoadState !== "ready" || !products.length;
+    product.disabled = save.disabled;
     title.disabled = submissionInFlight;
     description.disabled = submissionInFlight;
+    if (inboxLoadState !== "ready") {
+      notice.textContent = inboxLoadState === "loading"
+        ? "Loading registered products and ideas…"
+        : "Reload Founder Inbox before saving or starting discovery.";
+      return;
+    }
+    if (!products.length) {
+      notice.textContent = "Register a product before saving an idea or starting discovery.";
+      return;
+    }
     notice.textContent = selectionCanDispatch()
       ? "Your idea will go to Maya first. AI Org begins engineering only after you approve the feature contract."
       : "You can save an idea draft now. Maya dispatch is paused: " +
@@ -631,17 +647,35 @@
     }
   }
 
-  button.onclick = ideaButton.onclick = async () => {
-    showInbox();
+  async function loadInbox() {
+    if (inboxLoadState === "loading") return;
+    inboxLoadState = "loading";
     status.textContent = "";
+    retry.hidden = true;
+    tasks.replaceChildren(tasksHeading);
+    updateDispatchControls();
+    try {
+      await refresh();
+      inboxLoadState = "ready";
+    } catch (error) {
+      inboxLoadState = "failed";
+      status.textContent = error.message;
+      retry.hidden = false;
+    } finally {
+      updateDispatchControls();
+    }
+  }
+
+  retry.onclick = loadInbox;
+  button.onclick = ideaButton.onclick = () => {
+    showInbox();
+    void loadInbox();
     dialog.showModal();
-    try { await refresh(); }
-    catch (error) { status.textContent = error.message; }
   };
 
   form.onsubmit = async event => {
     event.preventDefault();
-    if (submissionInFlight) return;
+    if (submissionInFlight || inboxLoadState !== "ready") return;
     if (!product.value) {
       status.textContent = "Select a registered product before saving or starting discovery.";
       return;

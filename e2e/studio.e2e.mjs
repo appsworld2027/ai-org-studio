@@ -973,6 +973,57 @@ try {
     }
   });
 
+  await check("ST-51", "Maya waits for registered products and can retry a failed load", async () => {
+    const isolated = await browser.newContext({ viewport: { width: 390, height: 720 } });
+    const founder = await isolated.newPage();
+    let releaseFirstLoad;
+    const firstLoad = new Promise(resolve => { releaseFirstLoad = resolve; });
+    let loads = 0;
+    let mutations = 0;
+    try {
+      await isolated.route("**/api/founder-inbox", async route => {
+        if (route.request().method() !== "GET") {
+          mutations++;
+          return route.abort();
+        }
+        if (++loads === 1) {
+          await firstLoad;
+          return route.fulfill({ status: 503 });
+        }
+        return route.fulfill({ json: {
+          products: [{ id: "synthetic", name: "Synthetic product", repo: "example/synthetic" }],
+          tasks: [],
+          executionEnabled: false,
+          dispatchProductIds: [],
+          executionReason: "Signed receipt recovery is unavailable."
+        } });
+      });
+      await founder.goto(base + "/?k=" + TOKEN);
+      await founder.locator("#startFounderIdea").click();
+      const inbox = founder.locator("#founder-inbox-dialog");
+      const save = inbox.getByRole("button", { name: "Save idea draft" });
+      const start = inbox.getByRole("button", { name: "Start Maya discovery" });
+      const product = inbox.getByLabel("Product repository");
+      assert(await inbox.getByText("Loading registered products and ideas…").isVisible(), "loading is explained");
+      assert(await save.isDisabled() && await start.isDisabled() && await product.isDisabled(), "controls wait for verified products");
+      releaseFirstLoad();
+
+      const retry = inbox.getByRole("button", { name: "Retry loading Founder Inbox" });
+      await retry.waitFor();
+      assert(await inbox.getByText("Could not load Founder Inbox.").isVisible(), "load failure is explained");
+      assert(await save.isDisabled() && await start.isDisabled(), "mutations stay disabled after the failure");
+      await retry.click();
+      await product.locator('option[value="synthetic"]').waitFor({ state: "attached" });
+      assert(await save.isEnabled() && await product.isEnabled(), "registered product allows draft saving");
+      assert(await start.isDisabled(), "retry does not lift the dispatch hold");
+      assert(await inbox.getByText(/Signed receipt recovery is unavailable/).isVisible(), "dispatch blocker remains visible");
+      assert(loads === 2 && mutations === 0, "opening and retrying send only the two intended reads");
+    } finally {
+      releaseFirstLoad();
+      await isolated.close();
+    }
+  });
+
   await check("ST-14", "keyboard: tabs reachable with arrow keys, visible focus", async () => {
     await page.focus("#tab-garage"); await page.keyboard.press("ArrowRight");
     assert((await page.getAttribute("#tab-app", "aria-selected")) === "true", "arrow moves to next tab");
