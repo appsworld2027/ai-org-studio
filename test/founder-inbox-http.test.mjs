@@ -474,15 +474,18 @@ test("matching product ID cannot authorize dispatch to a different repository", 
 test("GET keeps hosted dispatch disabled until signed receipt recovery is configured", async (t) => {
   const store = inbox(t);
   const res = response();
+  let eligibilityChecks = 0;
   await handleFounderInbox(request("GET"), res, store, {
     products: [product],
     resolveProduct: () => product,
     dispatch: async () => ({ status: "submitted" }),
-    canDispatch: eligible,
+    canDispatch: async () => { eligibilityChecks++; return eligible(); },
     requireReceiptRecovery: true,
     receiptRecovery: async () => ({ status: 200, data: {} })
   });
   assert.equal(res.statusCode, 200);
+  assert.equal(eligibilityChecks, 0);
+  assert.deepEqual(res.body.products, [product]);
   assert.equal(res.body.receiptRecoveryRequired, true);
   assert.equal(res.body.receiptRecoveryEnabled, false);
   assert.equal(res.body.executionEnabled, false);
