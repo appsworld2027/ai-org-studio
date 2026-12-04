@@ -674,7 +674,7 @@ if (req.method === "GET") {
         resolveProduct: (id) => {
           if (id) { const selected = store.products.get(id); return selected && allowedRepositorySet.has(String(selected.repo || "").toLowerCase()) ? selected : null; }
           const defaultId = process.env.STUDIO_DEFAULT_PRODUCT_ID || settings.defaultProductId;
-          if (defaultId) { const selected = store.products.get(defaultId); return selected && allowedRepositories.includes(selected.repo) ? selected : null; }
+          if (defaultId) { const selected = store.products.get(defaultId); return selected && allowedRepositorySet.has(String(selected.repo || "").toLowerCase()) ? selected : null; }
           return allowedProducts.length === 1 ? allowedProducts[0] : null;
         },
         dispatch: async ({ task, product }) => {
