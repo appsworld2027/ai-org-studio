@@ -80,7 +80,29 @@ test("never creates a task in a public repository without explicit public-code a
   args.github.ensureTask = async () => { created = true; throw new Error("must not create a public issue"); };
   const result = await dispatchTask(args);
   assert.equal(result.status, "paused");
-  assert.match(result.reason, /requires a private external caller/i);
+  assert.match(result.reason, /explicit public-code allowlist entry/i);
+  assert.equal(created, false);
+});
+
+test("submits an explicitly approved public repository with the complete synthetic-only data policy", async () => {
+  const args = input();
+  args.github.getRepository = async () => ({ fullName: PARENT_REPO, private: false });
+  const result = await dispatchTask(args);
+  assert.equal(result.status, "submitted");
+  assert.equal(result.repository, PARENT_REPO);
+  assert.equal(result.executionVerified, false);
+  assert.equal(result.workerDispatchStatus, "issue-created-awaiting-worker");
+});
+
+test("public repository approval is rejected if any synthetic-only data protection is missing", async () => {
+  const args = input();
+  args.github.getRepository = async () => ({ fullName: PARENT_REPO, private: false });
+  args.studioManifest.publicCodeDataPolicy.prohibitSecrets = false;
+  let created = false;
+  args.github.ensureTask = async () => { created = true; throw new Error("must not create a public issue"); };
+  const result = await dispatchTask(args);
+  assert.equal(result.status, "paused");
+  assert.match(result.reason, /complete synthetic-only data policy/i);
   assert.equal(created, false);
 });
 
