@@ -29,6 +29,7 @@ import { createFounderRecoveryActions } from "./founder-recovery-actions.mjs";
 import { makeRuntimeObserver, makeRuntimeCheckpointStore } from "./runtime-status.mjs";
 import { createGithubTaskAdapter } from "./github-task-adapter.mjs";
 import { dispatchTask } from "./task-dispatch.mjs";
+import { verifyProductRepositoryScope } from "./repository-scope.mjs";
 
 import { makeConnectors, CATALOG } from "./connectors.mjs";
 import { openApps } from "./mcp-client.mjs";
@@ -605,38 +606,14 @@ if (req.method === "GET") {
         claimDir: join(store.dir, "dispatch-claims"),
         run: async (args) => JSON.parse(await gh(args))
       });
-      const publicCodeDataPolicy = studioManifest?.publicCodeDataPolicy;
-      const publicCodeDataPolicyVerified =
-        publicCodeDataPolicy?.scope === "public-source-code-and-synthetic-test-data-only" &&
-        publicCodeDataPolicy.prohibitSecrets === true &&
-        publicCodeDataPolicy.prohibitProductionCredentials === true &&
-        publicCodeDataPolicy.prohibitCustomerPersonalData === true &&
-        publicCodeDataPolicy.prohibitChildPersonalData === true;
-      const publicCodeAllowed = (repository) =>
-        Array.isArray(studioManifest?.allowedPublicCodeRepositories) &&
-        studioManifest.allowedPublicCodeRepositories.some(value =>
-          typeof value === "string" && value.toLowerCase() === String(repository || "").toLowerCase());
-      const verifyProductRepositoryScope = async (product) => {
-        let repositoryInfo;
-        try { repositoryInfo = await github.getRepository({ repository: product.repo }); }
-        catch {
-          return { allowed: false, reason: "Could not verify the exact GitHub repository identity for " + product.repo + "." };
-        }
-        if (typeof repositoryInfo?.fullName !== "string" ||
-            repositoryInfo.fullName.toLowerCase() !== product.repo.toLowerCase() ||
-            typeof repositoryInfo.private !== "boolean") {
-          return { allowed: false, reason: "Could not verify the exact GitHub repository identity and visibility for " + product.repo + "." };
-        }
-        if (repositoryInfo.private === true) return { allowed: true };
-        if (publicCodeAllowed(product.repo) && publicCodeDataPolicyVerified) return { allowed: true };
-        return { allowed: false, reason: "Public repository is not approved for public-source and synthetic-test-data-only work: " + product.repo + "." };
-      };
+      const verifyProductRepositoryScopeForProduct = (product) =>
+        verifyProductRepositoryScope({ github, studioManifest, repository: product.repo });
       const canDispatch = async () => {
         const verified = [];
         const blockers = [];
         if (!allowedProducts.length) blockers.push("No allowlisted product repository is registered.");
         for (const product of allowedProducts) {
-          const scope = await verifyProductRepositoryScope(product);
+          const scope = await verifyProductRepositoryScopeForProduct(product);
           if (scope.allowed) verified.push({ id: product.id, name: product.name, repo: product.repo });
           else blockers.push(product.name + ": " + scope.reason);
         }
@@ -659,7 +636,7 @@ if (req.method === "GET") {
           const product = allowedProducts.find(p => p.id === task.productId &&
             String(p.repo || "").toLowerCase() === String(task.repository || "").toLowerCase());
           if (!product) throw new Error("Founder decision target is not an allowlisted product.");
-          const scope = await verifyProductRepositoryScope(product);
+          const scope = await verifyProductRepositoryScopeForProduct(product);
           if (!scope.allowed) throw new Error(scope.reason);
           return github.addIssueComment({
             repository: product.repo,
@@ -678,7 +655,7 @@ if (req.method === "GET") {
           return allowedProducts.length === 1 ? allowedProducts[0] : null;
         },
         dispatch: async ({ task, product }) => {
-          const scope = await verifyProductRepositoryScope(product);
+          const scope = await verifyProductRepositoryScopeForProduct(product);
           if (!scope.allowed) throw new Error(scope.reason);
           const productManifestPath = join(product.dir, ".ai-org", "manifest.json");
           let productManifest;
